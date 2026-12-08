@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "baseline_id": "recommendation-core-3.0-research-freeze-v1",
+  "frozen_at_utc": "2026-12-08T08:50:00Z",
+  "status": "FROZEN_RESEARCH_BASELINE",
+  "target_migration_repo": "fanji-recommendation (standalone)",
+  "catalog_alignment": {
+    "embedding_model": "EmbeddingGemma-256D",
+    "catalog_vector_version": 1796175844012,
+    "catalog_base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a",
+    "nsfw_policy": "strictly_excluded_at_collection_training_and_serving"
+  },
+  "data_pipeline": {
+    "primary_source": {
+      "name": "fanji-fresh-202612",
+      "channel": "Bangumi official public v0 REST API (/v0/users/{uid}/collections?subject_type=2&limit=100)",
+      "target_valid_users_initial": 20000,
+      "target_valid_users_long_term_pure_fresh": 35000,
+      "max_pages_per_user": 4,
+      "stratified_discovery_mix": {
+        "post2023_new": 0.31,
+        "mid_niche": 0.50,
+        "classic_mainstream": 0.19
+      },
+      "anonymization": "one-way salted SHA-256 16-hex prefix; raw user_key isolated in Collector Zone only",
+      "maintenance_cadence": {
+        "incremental_refresh": "weekly (seen_max_ts early-stop, ~50 min for 20k users)",
+        "periodic_full_reconciliation": "rolling 1/9th weekly cohort (~60-day full cycle, max_pages >= initial max_pages) to purge deletions and silent edits",
+        "boundary_audit": "mandatory pre-training gate (0 raw UID leaks, 0 NSFW, 0 schema violations)"
+      }
+    },
+    "recommended_training_regime": {
+      "short_term_20k_pool": {
+        "name": "Mixed_Decay2y",
+        "components": ["bangumi15M (2008-2023-05)", "fanji-fresh-202612 (2009-2026-12)"],
+        "time_decay_half_life_years": 2.0,
+        "notes": "Maximizes Unseen Fold-In NDCG, Heavy-User quality, and Long-Tail Niche Recall (+34% vs Fresh Only); never mix without time decay."
+      },
+      "long_term_35k_plus_pool": {
+        "name": "Fresh_Decay3y",
+        "components": ["fanji-fresh self-maintained pool >=35k valid users"],
+        "time_decay_half_life_years": 3.0,
+        "notes": "Eliminates historical opaque-ID overlap and Kaggle license ambiguity completely."
+      }
+    }
+  },
+  "models": {
+    "edlae_compact": {
+      "algorithm": "EDLAE (Emphasized Denoising Linear Autoencoder, Steck KDD 2020)",
+      "dropout_p": 0.60,
+      "reg_lambda_fresh_20k": 80.0,
+      "reg_lambda_mixed_128k": 120.0,
+      "min_item_interactions": 5,
+      "neg_penalty": 0.20,
+      "compression": {
+        "format": "LowRank_SVD_plus_SparseResidual",
+        "svd_rank": 192,
+        "residual_topk": 80,
+        "quantization": "fp16",
+        "zero_shot_bridge": "EmbeddingGemma-256D -> SVD-192D weighted Ridge (reg=30.0)"
+      }
+    },
+    "multvae_plus": {
+      "algorithm": "Mult-VAE++ (Dual Pos/Neg Encoder + LayerNorm/SiLU + Cosine Decoder)",
+      "hidden_dim_mixed": 512,
+      "hidden_dim_high_cap": 768,
+      "latent_dim": 256,
+      "dropout": 0.50,
+      "temperature_tau": 0.12,
+      "anneal_cap": 0.15,
+      "use_neg_channel": true,
+      "epochs_fresh_20k": 30,
+      "epochs_mixed_128k": 22,
+      "quantization": "fp16 (sparse-gather encoder layout; enc_logvar stripped at export)",
+      "zero_shot_bridge": "EmbeddingGemma-256D -> L2-normalized Decoder-256D weighted Ridge (reg=20.0)"
+    },
+    "als_plus": {
+      "algorithm": "Weighted GPU ALS++ (Degree-Scaled Reg + Log-Confidence)",
+      "factors": 128,
+      "regularization": 0.10,
+      "deg_reg_power": 0.15,
+      "alpha": 18.0,
+      "log_conf": true,
+      "iterations": 14,
+      "quantization": "fp16 (warm item_factors + bridge_W + item_deg; bridged matrix rebuilt on load)",
+      "zero_shot_bridge": "EmbeddingGemma-256D -> ALS-128D weighted Ridge (reg=20.0)"
+    },
+    "content_baseline": {
+      "algorithm": "Fanji Core 2.3 (EmbeddingGemma 256D + Tag Affinity + Bayesian Quality)"
+    }
+  },
+  "serving": {
+    "pack_format": "core30-fp16-v1",
+    "runtime_dependencies": ["numpy", "scipy"],
+    "pytorch_required_at_serving": false,
+    "recall_budget_default_pareto": 500,
+    "recall_budget_no_pareto_floor": 300,
+    "channel_quotas": {
+      "edlae": 0.38,
+      "multvae": 0.28,
+      "als": 0.20,
+      "core23": 0.16,
+      "new_item_bridge": 0.18
+    },
+    "adaptive_content_weights": {
+      "cold_le_14": 0.22,
+      "medium_le_49": 0.14,
+      "active_gt_49": 0.08
+    },
+    "warm_cf_weights": {
+      "edlae": 0.50,
+      "multvae": 0.34,
+      "als": 0.16
+    },
+    "cold_item_bridge_weights": {
+      "multvae_bridge": 0.42,
+      "edlae_bridge": 0.26,
+      "als_bridge": 0.14,
+      "core23_content": 0.18
+    },
+    "cold_item_scale": 0.82,
+    "pareto_rerank": {
+      "k_new_quota": 2,
+      "k_niche_quota": 3,
+      "mmr_lambda": 0.92,
+      "new_slots_0indexed": [5, 11, 15],
+      "niche_slots_0indexed": [13, 16, 18, 19]
+    },
+    "user_similarity": {
+      "dimensions": 576,
+      "concat_l2_weights": {
+        "edlae_svd_192d": 0.40,
+        "als_128d": 0.25,
+        "core23_256d": 0.35
+      }
+    }
+  },
+  "quality_gates": {
+    "pack_integrity_sha256_required": true,
+    "catalog_vector_version_exact_match": true,
+    "zero_invariants": ["duplicate_series == 0", "invalid_sequel == 0", "nsfw == 0", "entered_series_leak == 0"],
+    "determinism_required": true,
+    "max_pack_disk_mb": 80.0,
+    "max_ram_footprint_mb": 250.0,
+    "max_cold_load_sec": 1.0,
+    "max_cf_score_cpu_p50_ms": 25.0,
+    "max_cold_e2e_cpu_p50_ms": 65.0,
+    "max_cold_e2e_cpu_p95_ms": 120.0,
+    "min_unseen_foldin_ratio_vs_overall": 0.95
+  }
+}

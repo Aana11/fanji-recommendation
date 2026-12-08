@@ -1,0 +1,28 @@
+[Unit]
+Description=Fanji Core 3.0 Dedicated Restricted SSH Forward to Overseas Bangumi Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=fanji-rec
+Group=fanji-rec
+ExecStart=/usr/bin/ssh -N -T \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=/etc/fanji-rec-core/tunnel_known_hosts \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -o IdentitiesOnly=yes \
+  -i /etc/fanji-rec-core/tunnel_ed25519 \
+  -L 127.0.0.1:8089:127.0.0.1:8448 \
+  fanji-rec-tunnel@<OVERSEAS_HOST>
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

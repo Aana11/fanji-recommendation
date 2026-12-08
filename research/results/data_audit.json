@@ -1,0 +1,138 @@
+{
+  "generated_at": "2026-12-08T01:13:28Z",
+  "sources": {
+    "bangumi15m": {
+      "url": "https://www.kaggle.com/datasets/klion23/bangumi15m",
+      "accessibility": "Publicly downloadable via Kaggle API v1 without auth (387.3 MB zip, 2.00 GB uncompressed)",
+      "zip_bytes": 387275978,
+      "kaggle_license_field": "Unknown",
+      "authorization_scope": "Compiled from public Bangumi (bgm.tv) user collections with anonymized 16-char user_id and no comments. No explicit open-source/commercial license declared by uploader klion23 -> strictly suitable for local offline algorithm research and evaluation; NOT cleared for direct production redistribution or shipping.",
+      "time_range_utc": {
+        "min": "2008-07-14 08:20:43+00:00",
+        "max": "2023-05-07 04:50:23+00:00"
+      },
+      "freshness_gap_days_vs_snapshot": 1304,
+      "raw_rows": 15201366,
+      "raw_unique_users": 167790,
+      "raw_unique_subjects": 22027,
+      "exact_duplicate_rows": 481,
+      "user_subject_duplicate_rows": 481,
+      "deduplicated_rows": 15200885,
+      "invalid_status_rows": 0,
+      "invalid_rating_rows": 0,
+      "non_anime_subject_type_rows": 0,
+      "status_distribution_dedup": {
+        "collect": 10752273,
+        "wish": 2347635,
+        "doing": 832833,
+        "dropped": 645434,
+        "on_hold": 622710
+      },
+      "rated_rows_dedup": 7898981,
+      "rated_ratio_dedup": 0.5196,
+      "rating_distribution_dedup": {
+        "0": 7301904,
+        "1": 54838,
+        "2": 37983,
+        "3": 78469,
+        "4": 203406,
+        "5": 545126,
+        "6": 1397213,
+        "7": 2248458,
+        "8": 2091958,
+        "9": 789053,
+        "10": 452477
+      },
+      "year_distribution_dedup": {
+        "2008": 2234,
+        "2009": 70722,
+        "2010": 126679,
+        "2011": 439720,
+        "2012": 477305,
+        "2013": 614177,
+        "2014": 686712,
+        "2015": 728840,
+        "2016": 785976,
+        "2017": 915504,
+        "2018": 1162723,
+        "2019": 1193798,
+        "2020": 1361071,
+        "2021": 1939322,
+        "2022": 2970688,
+        "2023": 1725414
+      },
+      "subjects_csv_audit": {
+        "subjects_csv_total_rows": 434269,
+        "subjects_csv_anime_rows": 23023,
+        "subjects_csv_anime_in_fanji": 20845,
+        "subjects_csv_anime_not_in_fanji": 2139,
+        "fanji_anime_not_in_subjects_csv": 10638
+      },
+      "original_task1_split_audit": {
+        "present": true,
+        "test_rows": 14711,
+        "test_users": 800,
+        "mapped_test_rows": 14651,
+        "series_leakage_rows": 3485,
+        "series_leakage_rate": 0.2379,
+        "users_with_series_leakage": 730,
+        "train_items_per_test_user_min": 94,
+        "train_items_per_test_user_median": 250.0,
+        "train_items_per_test_user_max": 3471
+      }
+    },
+    "windrises_recommendation": {
+      "url": "https://github.com/windrises/recommendation",
+      "accessibility": "Public GitHub repository (116 KB, master branch, last pushed 2019-11-06); raw data links point to legacy Google Drive / Baidu Pan",
+      "license": "None declared (no LICENSE file in repo)",
+      "authorization_scope": "Algorithmic architecture reference only (clean-room PyTorch reimplementation in our research pipeline).",
+      "original_dataset_size": "51,570 users x 11,324 subjects, ~3.18M explicit ratings (crawled 2018-05-06)",
+      "core_architecture": "bgm-deep.py: Embedding(user, 500) + Embedding(item, 500) -> Concat -> Dropout(0.2) -> Dense(1000,ReLU) -> Dropout(0.5) -> Dense(250,ReLU) -> Dropout(0.5) -> Dense(62,ReLU) -> Dropout(0.5) -> Dense(1,linear), trained with MSE loss on explicit 1-10 ratings only."
+    },
+    "fanji_embeddinggemma_snapshot": {
+      "url": "https://snapshot.junmeng.work/recommend/v1/manifest",
+      "vector_version": 1796175844012,
+      "archive_revision": "dump-2026-12-01.210431Z.zip",
+      "base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a",
+      "dimension": 256,
+      "model": "google/embeddinggemma-300m",
+      "total_anime": 31483,
+      "non_nsfw_anime": 29034,
+      "nsfw_anime": 2449,
+      "valid_mainline_entries": 19872
+    }
+  },
+  "subject_id_mapping": {
+    "dedup_interactions_mapped_to_fanji_all": 15161228,
+    "dedup_interactions_mapped_rate_all": 0.9974,
+    "dedup_interactions_mapped_non_nsfw": 14640319,
+    "dedup_interactions_mapped_rate_non_nsfw": 0.9631,
+    "dedup_interactions_nsfw_excluded": 520909,
+    "dedup_interactions_unmapped": 39657,
+    "fanji_non_nsfw_pre_cutoff_total": 25224,
+    "fanji_non_nsfw_pre_cutoff_covered": 18100,
+    "fanji_non_nsfw_pre_cutoff_rate": 0.7176,
+    "fanji_non_nsfw_post_cutoff_total": 3810,
+    "fanji_non_nsfw_post_cutoff_covered": 545,
+    "fanji_non_nsfw_post_cutoff_rate": 0.143,
+    "fanji_popular500_pre_cutoff_total": 3666,
+    "fanji_popular500_pre_cutoff_covered": 3665,
+    "fanji_popular500_pre_cutoff_rate": 0.9997,
+    "fanji_popular500_post_cutoff_total": 712,
+    "fanji_popular500_post_cutoff_covered": 240
+  },
+  "local_experiment_dataset": {
+    "n_train_users": 113881,
+    "n_items": 31483,
+    "train_nnz": 12533759,
+    "explicit_train_ratings": 7252915,
+    "long_tail_threshold": 561,
+    "val_users": 1000,
+    "test_users": 5000,
+    "cold_item_series": 300,
+    "cold_item_test_users": 2030,
+    "snapshot_vector_version": 1796175844012,
+    "snapshot_base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a"
+  },
+  "elapsed_sec": 55.48
+}

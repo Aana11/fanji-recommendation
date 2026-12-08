@@ -1,0 +1,83 @@
+cff-version: 1.2.0
+title: "Fanji Recommendation Core 3.0: Hybrid Collaborative Filtering, Zero-Shot Semantic Bridge, and Pareto Reranking for Anime Recommendation"
+message: "If you use this software, benchmark methodology, or released model packs in your research or engineering, please cite it as below."
+type: software
+version: "3.0.0"
+date-released: "2026-12-08"
+license: Apache-2.0
+repository-code: "https://github.com/Aana11/fanji-recommendation"
+url: "https://aana11.github.io/fanji-recommendation/"
+authors:
+  - alias: "Aana11"
+    name-particle: ""
+    family-names: "Fanji Project Contributors"
+keywords:
+  - recommender-systems
+  - collaborative-filtering
+  - anime-recommendation
+  - edlae
+  - mult-vae
+  - zero-shot-cold-start
+  - pareto-reranking
+  - embeddinggemma
+references:
+  - type: conference-paper
+    title: "Embarrassingly Shallow Autoencoders for Sparse Data"
+    authors:
+      - family-names: "Steck"
+        given-names: "Harald"
+    year: 2019
+    collection-title: "Proceedings of The Web Conference (WWW 2019)"
+  - type: conference-paper
+    title: "Autoencoders that don't overfit towards the Identity"
+    authors:
+      - family-names: "Steck"
+        given-names: "Harald"
+    year: 2020
+    collection-title: "Advances in Neural Information Processing Systems (NeurIPS 2020) / KDD 2020 Workshop"
+  - type: conference-paper
+    title: "Variational Autoencoders for Collaborative Filtering"
+    authors:
+      - family-names: "Liang"
+        given-names: "Dawen"
+      - family-names: "Krishnan"
+        given-names: "Rahul G."
+      - family-names: "Hoffman"
+        given-names: "Matthew D."
+      - family-names: "Jebara"
+        given-names: "Tony"
+    year: 2018
+    collection-title: "Proceedings of The Web Conference (WWW 2018)"
+  - type: conference-paper
+    title: "Collaborative Filtering for Implicit Feedback Datasets"
+    authors:
+      - family-names: "Hu"
+        given-names: "Yifan"
+      - family-names: "Koren"
+        given-names: "Yehuda"
+      - family-names: "Volinsky"
+        given-names: "Chris"
+    year: 2008
+    collection-title: "IEEE International Conference on Data Mining (ICDM 2008)"
+  - type: conference-paper
+    title: "Large-Scale Parallel Collaborative Filtering for the Netflix Prize"
+    authors:
+      - family-names: "Zhou"
+        given-names: "Yunhong"
+      - family-names: "Wilkinson"
+        given-names: "Dennis"
+      - family-names: "Schreiber"
+        given-names: "Robert"
+      - family-names: "Pan"
+        given-names: "Rong"
+    year: 2008
+    collection-title: "AAIM 2008"
+  - type: conference-paper
+    title: "The Use of MMR, Diversity-Based Reranking for Reordering Documents and Producing Summaries"
+    authors:
+      - family-names: "Carbonell"
+        given-names: "Jaime"
+      - family-names: "Goldstein"
+        given-names: "Jade"
+    year: 1998
+    collection-title: "Proceedings of ACM SIGIR 1998"

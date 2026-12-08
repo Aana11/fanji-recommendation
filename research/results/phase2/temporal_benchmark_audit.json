@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-12-08T06:02:52Z",
+  "protocol": "global-temporal-cutoff-zero-leakage",
+  "t_cut_utc": "2022-07-01T00:00:00Z",
+  "test_window_utc": "2022-07-01 .. 2023-05-07",
+  "n_train_users": 91477,
+  "n_items": 31483,
+  "train_pos_nnz": 9412919,
+  "train_neg_nnz": 636351,
+  "untrained_new_items_count": 4745,
+  "untrained_new_item_series_count": 2938,
+  "verified_zero_train_edges_on_new_items": true,
+  "true_niche_p80_threshold": 505,
+  "val_users": 1000,
+  "val_users_with_new_item_targets": 783,
+  "test_users": 5000,
+  "test_in_train_users": 3000,
+  "test_unseen_foldin_users": 2000,
+  "test_users_with_new_item_targets": 4013,
+  "test_users_with_true_niche_targets": 2772,
+  "elapsed_sec": 33.47
+}

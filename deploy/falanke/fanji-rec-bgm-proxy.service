@@ -1,0 +1,29 @@
+[Unit]
+Description=Fanji Core 3.0 Overseas Fixed-Route Bangumi Public Collection Proxy (loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fanji-rec-collector
+Group=fanji-rec-collector
+WorkingDirectory=/opt/fanji-rec-collector/app
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m fanji_rec.serving.bgm_proxy \
+  --host 127.0.0.1 \
+  --port 8448 \
+  --key-file /etc/fanji-rec-collector/proxy.key \
+  --collector-status /var/lib/fanji-rec-collector/status.json \
+  --rate 6.0
+Restart=always
+RestartSec=5
+CPUQuota=40%
+MemoryMax=256M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/fanji-rec-collector /var/lib/fanji-rec-collector
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+{
+  "python_version": "3.12.13",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "torch_version": "2.11.0+cu128",
+  "cuda_available": true,
+  "cuda_version": "12.8",
+  "gpu_name": "NVIDIA GeForce RTX 5070",
+  "gpu_vram_gb": 11.94,
+  "numpy_version": "2.5.5",
+  "scipy_version": "1.18.1",
+  "pandas_version": "3.1.2",
+  "scikit_learn_version": "1.9.1",
+  "serving_runtime_required_packages": [
+    "numpy",
+    "scipy"
+  ],
+  "serving_runtime_pytorch_required": false
+}

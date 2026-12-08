@@ -1,0 +1,31 @@
+# Local work directories, raw datasets, trained binaries, and virtual environments
+/_work/
+/_rec_v3_work/
+/venv/
+/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Strictly isolated Collector Zone, secrets, and user-level data (NEVER commit!)
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*salt*
+*.parquet
+*.jsonl.gz
+*.npz
+*.npy
+*.pt
+*.pth
+*.pkl
+*.zip
+*.tar.gz
+*.key
+*.pem
+.env
+.env.*
+collector_state*
+feedback.sqlite3*

@@ -1,0 +1,18 @@
+[Unit]
+Description=Fanji Core 3.0 Weekly Rolling 60-Day Full Reconciliation & Boundary Audit
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=fanji-rec-collector
+Group=fanji-rec-collector
+WorkingDirectory=/opt/fanji-rec-collector/app
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/sh -c '/usr/bin/python3 -m fanji_rec.collector --data-dir /var/lib/fanji-rec-collector sync-catalog && /usr/bin/python3 -m fanji_rec.collector --data-dir /var/lib/fanji-rec-collector reconcile --reconcile-age-days 60 --max-users 2500 --max-pages 4 --rate 4.0 --workers 4 && /usr/bin/python3 -m fanji_rec.collector --data-dir /var/lib/fanji-rec-collector audit-boundary'
+CPUQuota=40%
+MemoryMax=384M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/fanji-rec-collector

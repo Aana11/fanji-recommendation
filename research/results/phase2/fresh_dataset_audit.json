@@ -1,0 +1,85 @@
+{
+  "generated_at": "2026-12-08T07:38:57Z",
+  "shard_count": 73,
+  "raw_rows": 5228107,
+  "dedup_rows": 5228107,
+  "mapped_non_nsfw_rows": 5228107,
+  "unique_valid_users": 20048,
+  "mean_rows_per_user": 260.78,
+  "time_min_utc": "2009-10-03T08:05:42Z",
+  "time_max_utc": "2026-12-08T07:36:35Z",
+  "interactions_by_year": {
+    "2009": 37,
+    "2010": 287,
+    "2011": 982,
+    "2012": 2591,
+    "2013": 3088,
+    "2014": 4563,
+    "2015": 6317,
+    "2016": 9662,
+    "2017": 11097,
+    "2018": 19932,
+    "2019": 28492,
+    "2020": 35781,
+    "2021": 67218,
+    "2022": 137499,
+    "2023": 271255,
+    "2024": 523575,
+    "2025": 1288795,
+    "2026": 2816936
+  },
+  "status_distribution": {
+    "1": 753139,
+    "2": 3876203,
+    "3": 291521,
+    "4": 164285,
+    "5": 142959
+  },
+  "explicit_rating_ratio": 0.4294,
+  "catalog_items_ge1": 22839,
+  "catalog_items_ge5": 14777,
+  "catalog_items_ge20": 10029,
+  "post2023_05_coverage": {
+    "all_non_nsfw_total": 3810,
+    "all_non_nsfw_ge1": 0.9008,
+    "all_non_nsfw_ge5": 0.6693,
+    "pop_ge100_total": 1195,
+    "pop_ge100_ge1": 1.0,
+    "pop_ge100_ge5": 1.0,
+    "pop_ge100_ge20": 1.0,
+    "valid_mainline_total": 2379,
+    "valid_mainline_ge5": 0.6402
+  },
+  "air_year_coverage_ge50votes": {
+    "2022": {
+      "catalog_items_ge50votes": 404,
+      "cov_ge1": 1.0,
+      "cov_ge5": 1.0,
+      "cov_ge20": 0.9752
+    },
+    "2023": {
+      "catalog_items_ge50votes": 413,
+      "cov_ge1": 1.0,
+      "cov_ge5": 1.0,
+      "cov_ge20": 0.9976
+    },
+    "2024": {
+      "catalog_items_ge50votes": 393,
+      "cov_ge1": 1.0,
+      "cov_ge5": 1.0,
+      "cov_ge20": 1.0
+    },
+    "2025": {
+      "catalog_items_ge50votes": 386,
+      "cov_ge1": 1.0,
+      "cov_ge5": 1.0,
+      "cov_ge20": 1.0
+    },
+    "2026": {
+      "catalog_items_ge50votes": 357,
+      "cov_ge1": 1.0,
+      "cov_ge5": 1.0,
+      "cov_ge20": 1.0
+    }
+  }
+}

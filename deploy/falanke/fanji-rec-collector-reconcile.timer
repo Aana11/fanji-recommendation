@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Fanji Core 3.0 weekly rolling 60-day full reconciliation
+
+[Timer]
+OnCalendar=Wed *-*-* 04:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

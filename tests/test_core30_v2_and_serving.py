@@ -1,0 +1,349 @@
+"""Comprehensive tests for Fanji Recommendation Core 3.0 v2:
+  1. Async catalog compatibility (brand-new unseen anime added, old anime dropped/NSFW, indices shifted)
+  2. All 6 serving algorithms (pareto/hybrid/edlae/multvae/als/core23), explanations, similar items
+  3. SHA-256 tamper rejection, atomic activation & rollback via ctl.py
+  4. Full HTTP API server contract (/health, /status, /recommend, /compare, /blind, /similar, /feedback, CORS)
+  5. Pure-stdlib collector .jsonl.gz shard round-trip & boundary audit
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+import shutil
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+import scipy.sparse as sp
+
+from fanji_rec.catalog import Catalog, SubjectMeta
+from fanji_rec.collector import anonymize_user_id, cmd_audit_boundary, init_db
+from fanji_rec.constants import DIMENSION, PACK_FORMAT_V2
+from fanji_rec.models.trainers import ALSPlusModel, EDLAEModel, MultVAEPlusModel
+from fanji_rec.pack import (
+    Core30ServingEngine,
+    SUPPORTED_ALGORITHMS,
+    export_core30_model_pack,
+    fit_aligned_edlae_bridge,
+    verify_pack_integrity,
+)
+from fanji_rec.pipeline import build_versioned_dataset_snapshot
+from fanji_rec.serving import ctl
+from fanji_rec.serving.server import EngineRuntime, make_http_handler
+
+
+def _write_synthetic_snapshot(
+    dest_dir: Path,
+    subject_ids: list[int],
+    vector_version: int,
+    seed: int = 100,
+    nsfw_sids: set[int] | None = None,
+) -> Path:
+    """Create a valid SHA-256 verified EmbeddingGemma 256D snapshot tar.gz + manifest."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    nsfw_sids = nsfw_sids or set()
+    sids = sorted(subject_ids)
+    n = len(sids)
+    # Deterministic per-subject_id unit vectors so adding/removing subjects preserves vectors of existing IDs
+    vecs = np.zeros((n, DIMENSION), dtype=np.float32)
+    lines = []
+    tags_pool = [["科幻", "悬疑", "剧情"], ["日常", "治愈", "音乐"], ["奇幻", "冒险", "热血"], ["恋爱", "校园", "青春"]]
+    studios = ["Kyoto Animation", "MAPPA", "Madhouse", "CloverWorks"]
+    for i, sid in enumerate(sids):
+        rng = np.random.default_rng(seed + sid * 17)
+        v = rng.normal(0.0, 1.0, size=(DIMENSION,)).astype(np.float32)
+        v /= np.linalg.norm(v) + 1e-12
+        vecs[i] = v
+        rec = {
+            "subjectId": sid,
+            "name": f"Anime {sid}",
+            "nameCn": f"测试动画 {sid}",
+            "score": round(6.5 + (sid % 25) * 0.1, 1),
+            "ratingTotal": 200 + (sid % 50) * 120,
+            "rank": 500 + i,
+            "nsfw": sid in nsfw_sids,
+            "date": "2026-10-01" if sid >= 5000 else "2022-04-01",
+            "platform": "TV",
+            "episodes": "12",
+            "tags": tags_pool[sid % len(tags_pool)],
+            "metaTags": [],
+            "staff": {"动画制作": studios[sid % len(studios)]},
+            "relationKnown": True,
+            "relationType": "standalone",
+            "seriesKey": f"series:{sid}",
+            "ipKey": f"ip:{sid}",
+            "isMainline": True,
+            "entrySubjectId": sid,
+            "predecessorIds": [],
+            "relatedIds": [],
+            "seriesMemberIds": [sid],
+        }
+        lines.append(json.dumps(rec, ensure_ascii=False))
+
+    subj_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    dtype = np.dtype([("id", "<u4"), ("vector", "<f4", (DIMENSION,))])
+    packed = np.zeros(n, dtype=dtype)
+    packed["id"] = np.array(sids, dtype=np.uint32)
+    packed["vector"] = vecs
+    vec_bytes = packed.tobytes()
+
+    pack_info = {
+        "schemaVersion": 1,
+        "dimension": DIMENSION,
+        "embeddingVersion": "embeddinggemma-300m-q8_0:test",
+        "vectorVersion": vector_version,
+        "vectorsSha256": hashlib.sha256(vec_bytes).hexdigest(),
+        "subjectsSha256": hashlib.sha256(subj_bytes).hexdigest(),
+    }
+    pack_bytes = json.dumps(pack_info).encode("utf-8")
+
+    base_path = dest_dir / "anime" / "base" / str(vector_version)
+    base_path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(base_path, "w:gz") as tf:
+        for fname, raw in (("pack.json", pack_bytes), ("vectors.bin", vec_bytes), ("subjects.jsonl", subj_bytes)):
+            ti = tarfile.TarInfo(name=fname)
+            ti.size = len(raw)
+            tf.addfile(ti, fileobj=__import__("io").BytesIO(raw))
+
+    base_sha = hashlib.sha256(base_path.read_bytes()).hexdigest()
+    manifest = {
+        "schemaVersion": 1,
+        "baseVersion": vector_version,
+        "vectorVersion": vector_version,
+        "dimension": DIMENSION,
+        "model": "google/embeddinggemma-300m",
+        "modelSha256": "test-gemma-sha256",
+        "embeddingVersion": "embeddinggemma-300m-q8_0:test",
+        "generatedAt": int(time.time() * 1000),
+        "complete": True,
+        "base": {"bytes": base_path.stat().st_size, "recordCount": n, "sha256": base_sha, "url": f"/anime/base/{vector_version}"},
+        "source": {"archiveRevision": f"dump-test-{vector_version}.zip"},
+    }
+    (dest_dir / "manifest").write_text(json.dumps(manifest), encoding="utf-8")
+    return dest_dir
+
+
+def _train_tiny_v2_pack(catalog: Catalog, pack_dir: Path, model_version: str) -> None:
+    rng = np.random.default_rng(42)
+    n_u, n_i = 90, catalog.n_items
+    warm_n = min(65, n_i)
+    rows, cols, vals = [], [], []
+    n_rows, n_cols, n_vals = [], [], []
+    for u in range(n_u):
+        cluster = u % 3
+        chosen = rng.choice(np.arange(cluster * 20, min(warm_n, cluster * 20 + 25)), size=12, replace=False)
+        for c in chosen:
+            rows.append(u); cols.append(int(c)); vals.append(float(rng.uniform(0.7, 1.5)))
+        n_rows.append(u); n_cols.append(int((cluster * 20 + 40) % warm_n)); n_vals.append(1.0)
+    pos = sp.csr_matrix((vals, (rows, cols)), shape=(n_u, n_i), dtype=np.float32)
+    neg = sp.csr_matrix((n_vals, (n_rows, n_cols)), shape=(n_u, n_i), dtype=np.float32)
+    counts = np.diff(pos.tocsc().indptr).astype(np.int32)
+
+    edlae = EDLAEModel(n_i, reg_lambda=10.0, dropout_p=0.5, min_item_interactions=3, device="cpu").fit(pos)
+    edlae.build_compressed_variants(svd_rank=16, res_topk=10)
+    ed_br = fit_aligned_edlae_bridge(edlae, catalog.vectors, counts, reg=10.0)
+    als = ALSPlusModel(n_i, factors=16, iterations=4, device="cpu").fit(pos, content_vecs=catalog.vectors)
+    mvae = MultVAEPlusModel(n_i, hidden_dim=32, latent_dim=16, epochs=4, batch_size=32, min_item_interactions=3, device="cpu").fit(
+        pos, train_ui_neg=neg, content_vecs=catalog.vectors
+    )
+    export_core30_model_pack(
+        out_dir=pack_dir,
+        model_version=model_version,
+        dataset_version="test-ds-v1",
+        catalog=catalog,
+        edlae=edlae,
+        edlae_bridge_W=ed_br,
+        mvae=mvae,
+        als=als,
+        item_train_counts=counts,
+        hyperparams={"test": True},
+    )
+
+
+class TestCore30V2AndServing(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="fanji_rec_test_"))
+        self.sids_v1 = list(range(100, 185))  # 85 subjects
+        self.snap_v1 = _write_synthetic_snapshot(self.tmp / "snap_v1", self.sids_v1, vector_version=1001, nsfw_sids={184})
+        self.cat_v1 = Catalog.load(self.snap_v1)
+        self.state_dir = self.tmp / "state"
+        self.pack_v1 = self.state_dir / "models" / "core30-test-v1"
+        _train_tiny_v2_pack(self.cat_v1, self.pack_v1, "core30-test-v1")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_async_catalog_compatibility_and_zero_shot_new_items(self) -> None:
+        # Simulate a future Archive update:
+        #  - Removes 5 old subjects (100..104) -> shifts ALL array indices!
+        #  - Marks subject 110 newly NSFW!
+        #  - Adds 20 brand-new unseen seasonal anime (5001..5020)!
+        sids_v2 = [s for s in self.sids_v1 if s >= 105] + list(range(5001, 5021))
+        snap_v2 = _write_synthetic_snapshot(self.tmp / "snap_v2", sids_v2, vector_version=2002, nsfw_sids={110, 184})
+        cat_v2 = Catalog.load(snap_v2)
+
+        # Must load pack trained on v1 against newer catalog v2 cleanly!
+        engine = Core30ServingEngine(self.pack_v1, catalog=cat_v2, verify_sha=True, allow_async_catalog=True)
+        rep = engine.compatibility_report
+        self.assertEqual(rep["pack_format"], PACK_FORMAT_V2)
+        self.assertFalse(rep["exact_catalog_match"])
+        self.assertGreater(rep["trained_active_items_dropped"], 0)
+        self.assertGreaterEqual(rep["zero_shot_bridged_items"], 20)
+
+        # Build user history in v2 index space
+        hist = [(cat_v2.id_to_idx[sid], 2, 9.0) for sid in (106, 107, 108, 109, 112, 113, 114, 115)]
+        for algo in SUPPORTED_ALGORITHMS:
+            recs, info = engine.recommend_one(hist, top_k=15, algorithm=algo, include_explanations=True)
+            self.assertGreater(len(recs), 0, f"Empty recs for {algo}")
+            for idx in recs:
+                sub = cat_v2.subjects[idx]
+                self.assertFalse(sub.nsfw, f"NSFW leak in {algo}: {sub.subject_id}")
+                self.assertNotEqual(sub.subject_id, 110)
+            self.assertIn(recs[0], info["explanations"])
+
+        # Brand-new unseen anime 5005 must work via zero-shot bridge in similar_items!
+        sims, meta = engine.similar_items(5005, top_k=8, mode="hybrid")
+        self.assertEqual(len(sims), 8)
+        self.assertTrue(meta["queryIsZeroShotBridge"])
+
+    def test_tamper_detection_and_ctl_rollback(self) -> None:
+        # Activate v1, then install v2, activate v2, then rollback to v1
+        res1 = ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)
+        self.assertEqual(res1["activated"], "core30-test-v1")
+
+        pack_v2 = self.state_dir / "models" / "core30-test-v2"
+        shutil.copytree(self.pack_v1, pack_v2)
+        m = json.loads((pack_v2 / "pack_manifest.json").read_text(encoding="utf-8"))
+        m["model_version"] = "core30-test-v2"
+        (pack_v2 / "pack_manifest.json").write_text(json.dumps(m), encoding="utf-8")
+
+        res2 = ctl.cmd_activate(self.state_dir, "core30-test-v2", self.snap_v1, None)
+        self.assertEqual(res2["activated"], "core30-test-v2")
+        self.assertEqual(res2["previous"], "core30-test-v1")
+
+        rb = ctl.cmd_rollback(self.state_dir, self.snap_v1, None)
+        self.assertEqual(rb["activated"], "core30-test-v1")
+
+        # Tamper with artifact bytes -> verify_pack_integrity MUST raise ValueError
+        bad_dir = self.tmp / "tampered"
+        shutil.copytree(self.pack_v1, bad_dir)
+        with (bad_dir / "als_fp16.npz").open("ab") as f:
+            f.write(b"CORRUPT")
+        with self.assertRaises(ValueError):
+            verify_pack_integrity(bad_dir, catalog=self.cat_v1)
+
+    def test_http_serving_api_and_hot_reload(self) -> None:
+        ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)
+        runtime = EngineRuntime(catalog_dir=self.snap_v1, state_dir=self.state_dir)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_http_handler(runtime))
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            def req_json(method: str, path: str, body: dict | None = None, origin: str = "https://aana11.github.io"):
+                data = json.dumps(body).encode("utf-8") if body is not None else None
+                headers = {"Origin": origin, "Content-Type": "application/json"} if data else {"Origin": origin}
+                r = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+                with urllib.request.urlopen(r, timeout=10.0) as resp:
+                    return resp.status, dict(resp.headers), json.loads(resp.read().decode("utf-8"))
+
+            st, hdrs, health = req_json("GET", "/recommend/v3/health")
+            self.assertEqual(st, 200)
+            self.assertTrue(health["ok"])
+            self.assertEqual(hdrs.get("Access-Control-Allow-Origin"), "https://aana11.github.io")
+
+            st, _, status = req_json("GET", "/recommend/v3/status")
+            self.assertEqual(st, 200)
+            self.assertEqual(status["model"]["modelVersion"], "core30-test-v1")
+
+            st, _, search = req_json("GET", "/recommend/v3/catalog/search?q=105")
+            self.assertEqual(st, 200)
+            self.assertEqual(search["items"][0]["subjectId"], 105)
+
+            cols = [{"subjectId": sid, "status": 2, "rating": 9} for sid in (105, 106, 107, 108, 109, 111, 112)]
+            st, _, rec = req_json("POST", "/recommend/v3/recommend", {"collections": cols, "algorithm": "pareto", "topK": 10})
+            self.assertEqual(st, 200)
+            self.assertEqual(len(rec["items"]), 10)
+            self.assertIn("explanation", rec["items"][0])
+
+            st, _, cmp_res = req_json("POST", "/recommend/v3/compare", {"collections": cols, "topK": 8})
+            self.assertEqual(st, 200)
+            self.assertEqual(set(cmp_res["results"].keys()), set(SUPPORTED_ALGORITHMS))
+
+            st, _, blind = req_json("POST", "/recommend/v3/blind", {"collections": cols, "topK": 8})
+            self.assertEqual(st, 200)
+            self.assertIn("blindToken", blind)
+
+            st, _, fb = req_json("POST", "/recommend/v3/feedback", {"kind": "blind_vote", "blindToken": blind["blindToken"], "winner": "a"})
+            self.assertEqual(st, 200)
+            self.assertTrue(fb["recorded"])
+            self.assertIn("revealed", fb)
+            self.assertEqual(fb["stats"]["totalBlindVotes"], 1)
+
+            st, _, sim = req_json("GET", "/recommend/v3/similar?subjectId=105&topK=6")
+            self.assertEqual(st, 200)
+            self.assertEqual(len(sim["items"]), 6)
+
+            # Live hot-reload test when catalog directory updates in place!
+            sids_v2 = self.sids_v1 + [5099]
+            _write_synthetic_snapshot(self.snap_v1, sids_v2, vector_version=3003, nsfw_sids={184})
+            rel = runtime.reload(force=False)
+            self.assertTrue(rel["reloaded"])
+            self.assertEqual(rel["catalogVectorVersion"], 3003)
+            st, _, sim_new = req_json("GET", "/recommend/v3/similar?subjectId=5099&topK=5")
+            self.assertEqual(st, 200)
+            self.assertTrue(sim_new["query"]["isZeroShotBridge"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_collector_jsonl_gz_roundtrip_and_boundary_audit(self) -> None:
+        cdir = self.tmp / "collector"
+        (cdir / "shards").mkdir(parents=True, exist_ok=True)
+        (cdir / "catalog_whitelist.json").write_text(
+            json.dumps({"vectorVersion": 1001, "nonNsfwIds": [s for s in self.sids_v1 if s != 184]}),
+            encoding="utf-8",
+        )
+        salt = "test-salt-123"
+        (cdir / "local_anon_salt.txt").write_text(salt, encoding="utf-8")
+        conn = init_db(cdir / "collector_state.sqlite3")
+        users = ["alice_test", "bob_test", "carol_test"]
+        for uk in users:
+            conn.execute(
+                "INSERT INTO user_queue(user_key, source_stratum, status, total_anime, fetched_rows, seen_max_ts, last_crawled_at, full_reconciled_at) VALUES(?,?,?,?,?,?,?,?)",
+                (uk, "post2023_new", "done_valid", 10, 5, 1700000000, 1700000000, 1700000000),
+            )
+        conn.commit()
+        conn.close()
+
+        with gzip.open(cdir / "shards" / "shard_00000.jsonl.gz", "wt", encoding="utf-8") as f:
+            for uk in users:
+                h = anonymize_user_id(uk, salt)
+                for sid in (100, 101, 102, 103, 104):
+                    f.write(json.dumps([h, sid, 2, 9, 1700000000]) + "\n")
+
+        report = cmd_audit_boundary(cdir, manifest_url="https://unused")
+        self.assertTrue(report["boundary_audit_passed"])
+        self.assertEqual(report["invariants"]["raw_user_key_leak_count"], 0)
+        self.assertEqual(report["invariants"]["nsfw_or_unmapped_rows"], 0)
+
+        # Feed the exact same .jsonl.gz shards into pipeline.py snapshot builder!
+        ds_manifest, pos_mat, _ = build_versioned_dataset_snapshot(
+            cdir / "shards", self.cat_v1, self.tmp / "ds_out", "test-jsonl-snap"
+        )
+        self.assertEqual(ds_manifest.n_users, 3)
+        self.assertEqual(pos_mat.nnz, 15)
+
+
+if __name__ == "__main__":
+    unittest.main()

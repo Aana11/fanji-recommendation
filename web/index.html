@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>番迹推荐实验室 · Fanji Recommendation Core 3.0 Lab</title>
+  <meta name="description" content="Fanji Recommendation Core 3.0 公开推荐实验室：输入 Bangumi 用户名实时体验 EDLAE、Mult-VAE++、ALS++、Hybrid 与 Pareto 多方案对照、双盲测评与零样本新番内容桥。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23F97316'/%3E%3Cpath d='M18 44V20h28v6H25v4h17v6H25v8h-7z' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">F3</div>
+        <div class="brand-text">
+          <div class="brand-title">
+            番迹推荐实验室
+            <span class="version-pill" id="header-version-pill">Core 3.0</span>
+          </div>
+          <div class="brand-sub">Fanji Recommendation Engine · Open-Source Live Lab</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="live-status-chip" id="live-status-chip" title="实时推理服务健康状态">
+          <span class="status-dot loading" id="live-status-dot"></span>
+          <span id="live-status-text">连接推理节点...</span>
+        </div>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/Aana11/fanji-recommendation" target="_blank" rel="noopener">
+          GitHub 开源仓库 ↗
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="container hero-inner">
+      <div class="hero-copy">
+        <div class="hero-eyebrow">PURE NUMPY/SCIPY CPU SERVING · EMBEDDINGGEMMA 256D ZERO-SHOT BRIDGE · APACHE 2.0</div>
+        <h1>输入 Bangumi 用户名，实时检验 <span class="accent">Core 3.0</span> 推荐引擎</h1>
+        <p class="hero-desc">
+          面向公开学术与工程评测的交互式动画推荐实验室。实时拉取 Bangumi 公开收藏（服务器不落盘、不记录账号与 IP），
+          一键切换对比 <strong>Core 2.3 / EDLAE / Mult-VAE++ / ALS++ / Hybrid / Pareto</strong> 六套真实算法，
+          体验零样本新作内容桥、双盲 A/B 测评与相似作品检索。
+        </p>
+      </div>
+      <div class="hero-kpis" id="hero-kpis">
+        <div class="kpi-card">
+          <div class="kpi-val" id="kpi-ndcg">+234%</div>
+          <div class="kpi-label">NDCG@20 相对 Core 2.3 提升</div>
+          <div class="kpi-sub">零泄漏历史盲测 0.0347 → 0.1160</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-val" id="kpi-newh">0.3885</div>
+          <div class="kpi-label">未训练新作命中率 NewH@20</div>
+          <div class="kpi-sub">EmbeddingGemma 零样本桥 +341%</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-val" id="kpi-latency">~21 ms</div>
+          <div class="kpi-label">纯 CPU 推理 p50 延迟</div>
+          <div class="kpi-sub">58 MB fp16 模型包 · 零 PyTorch</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-val" id="kpi-catalog">31,483</div>
+          <div class="kpi-label">同步动画目录规模</div>
+          <div class="kpi-sub" id="kpi-dataset-sub">20,047 匿名用户 · 5.07M 交互</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <nav class="tab-bar" aria-label="实验室功能模块">
+    <div class="container tab-bar-inner">
+      <button class="tab-btn active" data-tab="lab">实时推荐 &amp; 方案对照</button>
+      <button class="tab-btn" data-tab="blind">双盲 A/B 测评</button>
+      <button class="tab-btn" data-tab="similar">相似作品探索</button>
+      <button class="tab-btn" data-tab="research">算法原理 &amp; 研究成果</button>
+      <button class="tab-btn" data-tab="status">模型版本 &amp; 运行监控</button>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <!-- Shared User Input Bar for Lab & Blind Tabs -->
+    <section class="query-panel" id="user-query-panel">
+      <form id="user-form" class="query-form">
+        <div class="input-group">
+          <label for="bgm-username" class="sr-only">Bangumi 用户名或数字 ID</label>
+          <input
+            id="bgm-username"
+            type="text"
+            class="text-input"
+            placeholder="输入 Bangumi 用户名或数字 ID（例如 sai、382951）..."
+            autocomplete="off"
+            maxlength="64"
+          />
+          <button type="submit" class="btn btn-primary" id="btn-run-rec">
+            生成实时推荐
+          </button>
+        </div>
+        <div class="query-subrow">
+          <div class="preset-row" id="preset-row">
+            <span class="preset-label">快速体验画像：</span>
+          </div>
+          <div class="privacy-note">
+            <span class="lock-icon" aria-hidden="true">🔒</span>
+            仅读取公开收藏用于当次内存推理，不存储用户名、IP 或收藏明细
+          </div>
+        </div>
+      </form>
+      <div id="error-banner" class="alert-banner hidden" role="alert"></div>
+      <div id="user-profile-bar" class="profile-bar hidden"></div>
+    </section>
+
+    <!-- TAB 1: Recommend & Compare -->
+    <section class="tab-panel active" id="panel-lab">
+      <div class="toolbar">
+        <div class="algo-pills" id="algo-pills"></div>
+        <div class="toolbar-right">
+          <label class="toggle-chip">
+            <input type="checkbox" id="toggle-compare-mode" />
+            <span>双方案并排对照</span>
+          </label>
+          <select id="compare-right-algo" class="select-input hidden" aria-label="右侧对照算法">
+            <option value="core23">对照：Core 2.3 (语义基线)</option>
+            <option value="hybrid">对照：Core 3.0 Hybrid</option>
+            <option value="edlae">对照：EDLAE Compact</option>
+            <option value="multvae">对照：Mult-VAE++</option>
+            <option value="als">对照：ALS++</option>
+            <option value="pareto">对照：Core 3.0 Pareto</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="algo-info-strip" class="info-strip hidden"></div>
+      <div id="overlap-strip" class="overlap-strip hidden"></div>
+
+      <div id="lab-empty-state" class="empty-state">
+        <div class="empty-icon">✨</div>
+        <h3>输入你的 Bangumi 用户名，或点击上方示例画像立即开始</h3>
+        <p>
+          引擎将实时运行全部 6 套算法并返回完整推荐依据（含你看过列表中的核心锚点作品、标签/制作公司关联与各通道贡献拆解）。
+          你也可以直接点击单张卡片下方的反馈按钮参与匿名人工评测。
+        </p>
+      </div>
+
+      <div id="lab-loading" class="loading-state hidden">
+        <div class="spinner"></div>
+        <p>正在拉取公开收藏并在 CPU 推理节点并行计算 6 套模型...</p>
+      </div>
+
+      <div id="rec-single-grid" class="rec-grid hidden"></div>
+      <div id="rec-compare-wrap" class="compare-grid hidden">
+        <div class="compare-col">
+          <div class="compare-col-head" id="compare-left-head"></div>
+          <div class="compare-list" id="compare-left-list"></div>
+        </div>
+        <div class="compare-col">
+          <div class="compare-col-head" id="compare-right-head"></div>
+          <div class="compare-list" id="compare-right-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Blind A/B Test -->
+    <section class="tab-panel" id="panel-blind">
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h2>双盲 A/B 推荐测评</h2>
+            <p class="muted">随机隐藏两套算法名称与排序标签，仅根据推荐片单质量投票；提交后立即揭晓背后模型并计入匿名统计。</p>
+          </div>
+          <div class="blind-controls">
+            <select id="blind-pair-select" class="select-input" aria-label="盲测组合">
+              <option value="random">Core 3.0 Pareto vs 随机对手</option>
+              <option value="pareto,core23">Pareto vs Core 2.3 (语义基线)</option>
+              <option value="pareto,hybrid">Pareto vs Hybrid (关闭探索槽)</option>
+              <option value="pareto,edlae">Pareto vs EDLAE</option>
+              <option value="pareto,multvae">Pareto vs Mult-VAE++</option>
+              <option value="edlae,multvae">EDLAE vs Mult-VAE++</option>
+            </select>
+            <button class="btn btn-primary" id="btn-start-blind">生成新一轮双盲测试</button>
+          </div>
+        </div>
+
+        <div id="blind-empty" class="empty-state compact">
+          <p>请先在上方输入 Bangumi 用户名或选择示例画像，再点击「生成新一轮双盲测试」。</p>
+        </div>
+        <div id="blind-loading" class="loading-state hidden">
+          <div class="spinner"></div>
+          <p>正在生成加密盲测双片单...</p>
+        </div>
+        <div id="blind-stage" class="hidden">
+          <div class="blind-vote-bar" id="blind-vote-bar">
+            <span>你认为哪一组推荐更懂你的动画口味？</span>
+            <div class="blind-vote-btns">
+              <button class="btn btn-primary" data-blind-vote="a">方案 A 更好</button>
+              <button class="btn btn-outline" data-blind-vote="tie">两者相当</button>
+              <button class="btn btn-primary" data-blind-vote="b">方案 B 更好</button>
+            </div>
+          </div>
+          <div id="blind-reveal-box" class="reveal-banner hidden"></div>
+          <div class="compare-grid">
+            <div class="compare-col">
+              <div class="compare-col-head" id="blind-head-a">方案 A</div>
+              <div class="compare-list" id="blind-list-a"></div>
+            </div>
+            <div class="compare-col">
+              <div class="compare-col-head" id="blind-head-b">方案 B</div>
+              <div class="compare-list" id="blind-list-b"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3>公开匿名评测统计（盲测胜率 &amp; 卡片反馈）</h3>
+        <div id="feedback-scoreboard" class="scoreboard-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Similar Anime Explorer -->
+    <section class="tab-panel" id="panel-similar">
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h2>相似作品探索（协同 + EmbeddingGemma 零样本桥）</h2>
+            <p class="muted">搜索全站 31,000+ 部非 NSFW 动画（支持中文名、原名或 Bangumi 数字 ID），直观对比协同共现与语义相似度。</p>
+          </div>
+          <div class="sim-mode-pills" id="sim-mode-pills">
+            <button class="pill-btn active" data-sim-mode="hybrid">融合推荐</button>
+            <button class="pill-btn" data-sim-mode="cf">纯协同 (EDLAE+VAE+ALS)</button>
+            <button class="pill-btn" data-sim-mode="semantic">纯语义 (EmbeddingGemma)</button>
+          </div>
+        </div>
+        <div class="sim-search-wrap">
+          <input id="sim-search-input" type="text" class="text-input" placeholder="搜索动画名称或输入 Bangumi 条目 ID（如 命运石之门 / 孤独摇滚 / 400602）..." />
+          <div id="sim-search-dropdown" class="search-dropdown hidden"></div>
+        </div>
+        <div class="quick-anime-row">
+          <span class="preset-label">热门示例：</span>
+          <button class="chip-btn" data-sim-id="400602">葬送的芙莉莲</button>
+          <button class="chip-btn" data-sim-id="328609">孤独摇滚！</button>
+          <button class="chip-btn" data-sim-id="10380">命运石之门</button>
+          <button class="chip-btn" data-sim-id="93044">乒乓</button>
+          <button class="chip-btn" data-sim-id="424883">GIRLS BAND CRY</button>
+          <button class="chip-btn" data-sim-id="37685">心理测量者</button>
+        </div>
+
+        <div id="sim-loading" class="loading-state hidden">
+          <div class="spinner"></div>
+          <p>正在检索协同与语义近邻...</p>
+        </div>
+        <div id="sim-query-card" class="sim-query-card hidden"></div>
+        <div id="sim-results-grid" class="rec-grid hidden"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Algorithms & Research -->
+    <section class="tab-panel" id="panel-research">
+      <div class="section-card">
+        <h2>Fanji Recommendation Core 3.0 四层架构</h2>
+        <p class="muted">
+          遵循「本地 RTX 5070 完整训练 + 服务器纯 NumPy/SciPy CPU 推理 + 异步目录零样本兼容」原则，
+          在不引入 PyTorch 服务运行时与不牺牲首屏速度的前提下，将离线 NDCG@20 提升至现网语义基线的 3.34 倍。
+        </p>
+        <div class="arch-flow">
+          <div class="arch-step">
+            <div class="arch-num">01</div>
+            <h4>多路协同与语义底座</h4>
+            <p><strong>EDLAE Compact</strong>（SVD-192 + Top-80 稀疏残差，52× 压缩）+ <strong>Mult-VAE++</strong>（双通道正/负反馈 + 余弦解码）+ <strong>ALS++</strong>（度缩放正则）+ <strong>EmbeddingGemma 256D</strong>。</p>
+          </div>
+          <div class="arch-step">
+            <div class="arch-num">02</div>
+            <h4>零样本新作内容桥</h4>
+            <p>通过加权脊回归将 256D 语义向量对齐映射至三套协同潜空间。Archive 每周更新新增未训练新番时，<strong>无需重训模型</strong>即可按 <code>subject_id</code> 自动热挂载并参与召回。</p>
+          </div>
+          <div class="arch-step">
+            <div class="arch-num">03</div>
+            <h4>五路有界召回 &amp; 自适应融合</h4>
+            <p>Stage 1 按固定配额轮询召回 <code>B=500</code> 候选；Stage 2 按用户收藏深度（冷启动 ≤14 / 中等 / 活跃）自适应调节协同与内容权重，冷启动新作独立走内容桥融合。</p>
+          </div>
+          <div class="arch-step">
+            <div class="arch-num">04</div>
+            <h4>DCG 感知 Pareto 重排 + 系列折叠</h4>
+            <p>护住 Top-5 纯相关性，在新番槽 <code>[6,12]</code> 保底 ≥2 部新作、长尾槽 <code>[14,17,19]</code> 保底 ≥3 部冷门佳作，叠加温和 MMR (<code>λ=0.92</code>) 与 0 NSFW / 0 重复系列 / 0 续作泄漏硬约束。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3>Track A：零泄漏公平历史基准（T_cut = 2022-07-01，5,000 测试用户，935 部真新作）</h3>
+        <div class="table-wrap">
+          <table class="data-table" id="table-track-a"></table>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3>Track B：现代 2026-H2 基准（T_cut = 2026-06-01，2,473 测试用户，1,000 Unseen Fold-In）</h3>
+        <div class="table-wrap">
+          <table class="data-table" id="table-track-b"></table>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3>研究资产、开源许可与方法局限性披露</h3>
+        <div class="two-col-info">
+          <div>
+            <h4>完整研究报告与复现入口</h4>
+            <ul class="clean-list">
+              <li><a href="https://github.com/Aana11/fanji-recommendation/blob/main/docs/ALGORITHMS.md" target="_blank" rel="noopener">算法数学原理与零样本桥规格（ALGORITHMS.md）</a></li>
+              <li><a href="https://github.com/Aana11/fanji-recommendation/blob/main/research/reports/BASELINE_FREEZE.md" target="_blank" rel="noopener">Core 3.0 研究基线冻结与端到端压缩包验证（BASELINE_FREEZE.md）</a></li>
+              <li><a href="https://github.com/Aana11/fanji-recommendation/blob/main/research/reports/REPORT_PHASE2.md" target="_blank" rel="noopener">Phase 2 深度优化与 2 万用户新版数据集实验报告</a></li>
+              <li><a href="https://github.com/Aana11/fanji-recommendation/blob/main/research/reports/REPORT.md" target="_blank" rel="noopener">Phase 1 八模型全量基线与数据审计报告</a></li>
+              <li><a href="https://github.com/Aana11/fanji-recommendation/blob/main/docs/DATA_AND_LICENSING.md" target="_blank" rel="noopener">数据边界、第三方许可与隐私隔离说明</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>显式披露的研究局限与边界</h4>
+            <ul class="clean-list">
+              <li><strong>许可证边界</strong>：本仓库代码与正式发布的 <code>core30-v3.0.0-fresh202612</code> 模型均基于 100% 自维护公开交互构建（Apache 2.0）；历史对照集 <code>bangumi15M</code> 因再分发许可不明，绝不随仓库或模型分发。</li>
+              <li><strong>时间口径</strong>：Bangumi API 的 <code>updated_at</code> 为最后编辑时间而非首次观看时间；超高活跃用户按最近 400 条分页截断。</li>
+              <li><strong>离线与线上差异</strong>：离线收藏命中率不能完全等同于真实首屏观感与点击满意度，这也是本公开实验室设置双盲 A/B 测评与卡片反馈的核心意义。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Live Model Version & Monitoring -->
+    <section class="tab-panel" id="panel-status">
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h2>线上运行状态与版本清单一览</h2>
+            <p class="muted">实时读取 CPU 推理节点 <code>/recommend/v3/status</code>，透明公开模型版本、异步目录对齐、资源消耗与采集新鲜度。</p>
+          </div>
+          <button class="btn btn-outline btn-sm" id="btn-refresh-status">刷新状态</button>
+        </div>
+        <div id="status-cards-grid" class="status-grid"></div>
+      </div>
+
+      <div class="section-card">
+        <h3>资源控制、模型热更新与隐私保护说明</h3>
+        <div class="two-col-info">
+          <div>
+            <h4>公开接口资源护栏</h4>
+            <ul class="clean-list">
+              <li>Nginx 独立限流区与推理节点内存滑动窗口双重限流（推理 30 req/min/IP，查询 120 req/min/IP）。</li>
+              <li>服务端固定 4 并发推理槽，满载快速返回 <code>503</code>，不堆积队列、不影响同机现网服务。</li>
+              <li>请求正文上限 64 KiB，单次在线拉取上限 4 页（400 部公开动画），防恶意大图拖垮带宽。</li>
+            </ul>
+          </div>
+          <div>
+            <h4>隐私与数据隔离边界</h4>
+            <ul class="clean-list">
+              <li>所有用户级在线推理端点关闭访问日志，剥离 Cookie / Authorization / 真实 IP 转发头。</li>
+              <li>海外采集状态库（<code>collector_state.sqlite3</code>）与不可逆加盐盐值严格隔离在服务器私有目录，永不进入公开仓库或推理节点。</li>
+              <li>模型包采用 <code>core30-fp16-v2</code>（按 <code>subject_id</code> 对齐 + SHA-256 校验），支持 60s 自动热更新与一键原子回退至上一版本。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Fanji Recommendation Core 3.0</strong> · Apache License 2.0 ·
+        <a href="https://github.com/Aana11/fanji-recommendation" target="_blank" rel="noopener">GitHub</a> ·
+        <a href="https://github.com/Aana11/fanji-recommendation/releases" target="_blank" rel="noopener">Model Releases</a> ·
+        <a href="https://github.com/Aana11/fanji-recommendation/blob/main/CITATION.cff" target="_blank" rel="noopener">Cite (CFF)</a>
+      </div>
+      <div class="muted">Data from public Bangumi Archive &amp; v0 API · Semantic backbone: Google EmbeddingGemma 300M (weights not redistributed)</div>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

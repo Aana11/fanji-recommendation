@@ -1,0 +1,38 @@
+[Unit]
+Description=Fanji Recommendation Core 3.0 CPU Inference & Web Lab API (loopback only)
+After=network-online.target fanji-rec-tunnel.service
+Wants=network-online.target fanji-rec-tunnel.service
+
+[Service]
+Type=simple
+User=fanji-rec
+Group=fanji-public
+WorkingDirectory=/opt/fanji-rec-core/app
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
+ExecStart=/opt/fanji-rec-core/venv/bin/python -m fanji_rec.serving.server \
+  --host 127.0.0.1 \
+  --port 8088 \
+  --catalog-dir /srv/bangumi-recommendation/v1 \
+  --state-dir /var/lib/fanji-rec-core \
+  --cover-db /srv/fanji-images/state/cover-cache.sqlite3 \
+  --proxy-url http://127.0.0.1:8089 \
+  --proxy-key-file /etc/fanji-rec-core/proxy.key \
+  --watch-interval 60
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+CPUQuota=100%
+MemoryHigh=700M
+MemoryMax=900M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/srv/bangumi-recommendation/v1 /srv/fanji-images/state /etc/fanji-rec-core
+ReadWritePaths=/var/lib/fanji-rec-core
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,493 @@
+{
+  "schema_version": 1,
+  "active": "core30-v3.0.0-fresh202612",
+  "entries": {
+    "core30-v3.0.0-fresh202612": {
+      "schema_version": 1,
+      "model_version": "core30-v3.0.0-fresh202612",
+      "created_at_utc": "2026-12-08T13:33:01Z",
+      "dataset_version": "fanji-fresh-202612-full",
+      "catalog_vector_version": 1796175844012,
+      "model_family": "Core30_Hybrid_EDLAE_MultVAEpp_ALSpp_EmbeddingGemma",
+      "hyperparams": {
+        "pack_format": "core30-fp16-v2",
+        "async_catalog_compatible": true,
+        "embedding_version": "embeddinggemma-300m-q8_0:b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63:document-v1:2048:256:l2:llama-b11146",
+        "embedding_model_sha256": "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+        "embedding_dimension": 256,
+        "catalog_base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a",
+        "trained_catalog_anime_count": 31483,
+        "models": {
+          "edlae": {
+            "reg_lambda": 80.0,
+            "dropout_p": 0.6,
+            "min_item_interactions": 5,
+            "svd_rank": 192,
+            "res_topk": 80,
+            "bridge_reg": 30.0
+          },
+          "multvae_plus": {
+            "hidden_dim": 512,
+            "latent_dim": 256,
+            "tau": 0.12,
+            "epochs": 30,
+            "use_neg_channel": true,
+            "bridge_reg": 20.0
+          },
+          "als_plus": {
+            "factors": 128,
+            "regularization": 0.1,
+            "deg_reg_power": 0.15,
+            "alpha": 18.0,
+            "log_conf": true,
+            "iterations": 14,
+            "bridge_reg": 20.0
+          },
+          "dataset_summary": {
+            "n_users": 20047,
+            "mapped_non_nsfw_rows": 5227959,
+            "pos_interactions": 4805787,
+            "neg_interactions": 269629,
+            "n_active_items_ge5": 14209,
+            "recent_2y_item_coverage": 1.0,
+            "time_window_min_utc": "2009-10-03T08:05:42Z",
+            "time_window_max_utc": "2026-12-08T07:36:35Z",
+            "half_life_years": 3.0
+          }
+        },
+        "serving_defaults": {
+          "recall_budget": 500,
+          "channel_quotas": {
+            "edlae": 0.38,
+            "multvae": 0.28,
+            "als": 0.2,
+            "core23": 0.16,
+            "new_item_bridge": 0.18
+          },
+          "edlae_neg_penalty": 0.2,
+          "adaptive_content_weights": {
+            "cold_le_14": 0.22,
+            "medium_le_49": 0.14,
+            "active_gt_49": 0.08
+          },
+          "warm_cf_weights": {
+            "edlae": 0.5,
+            "multvae": 0.34,
+            "als": 0.16
+          },
+          "cold_item_bridge_weights": {
+            "multvae_bridge": 0.42,
+            "edlae_bridge": 0.26,
+            "als_bridge": 0.14,
+            "core23_content": 0.18
+          },
+          "cold_item_scale": 0.82,
+          "pareto": {
+            "k_new_quota": 2,
+            "k_niche_quota": 3,
+            "mmr_lambda": 0.92,
+            "new_slots": [
+              5,
+              11,
+              15
+            ],
+            "niche_slots": [
+              13,
+              16,
+              18,
+              19
+            ]
+          },
+          "user_similarity_weights": {
+            "edlae_svd_192d": 0.4,
+            "als_128d": 0.25,
+            "core23_256d": 0.35
+          }
+        }
+      },
+      "quantization": "fp16",
+      "quality_gate_passed": true,
+      "validation_metrics": {
+        "gate_passed": true,
+        "pack_format": "core30-fp16-v2",
+        "pack_disk_mb": 58.07,
+        "cold_load_sec": 0.413,
+        "ram_footprint_mb": 253.8,
+        "pareto_cold_cpu_p50_ms": 20.96,
+        "pareto_cold_cpu_p95_ms": 29.53,
+        "hybrid_cold_cpu_p50_ms": 16.37,
+        "determinism_passed": true,
+        "invariants": {
+          "nsfw_violations": 0,
+          "dup_series_violations": 0,
+          "entered_leak_violations": 0
+        },
+        "all_6_algorithms_ok": {
+          "pareto": true,
+          "hybrid": true,
+          "edlae": true,
+          "multvae": true,
+          "als": true,
+          "core23": true
+        },
+        "similar_items_warm_and_cold_bridge_ok": true,
+        "compatibility_report": {
+          "pack_format": "core30-fp16-v2",
+          "model_version": "core30-v3.0.0-fresh202612",
+          "dataset_version": "fanji-fresh-202612-full",
+          "trained_catalog_vector_version": 1796175844012,
+          "live_catalog_vector_version": 1796175844012,
+          "exact_catalog_match": true,
+          "async_bridge_active": true,
+          "trained_active_items_total": 14209,
+          "trained_active_items_mapped": 14209,
+          "trained_active_items_dropped": 0,
+          "live_non_nsfw_items": 29034,
+          "zero_shot_bridged_items": 7264,
+          "bridge_coverage_ratio": 1.0
+        },
+        "train_time_sec": 38.09,
+        "total_pipeline_sec": 47.99
+      },
+      "artifacts": {
+        "edlae_compact.npz": {
+          "bytes": 18121626,
+          "sha256": "68fc116b075eb66ba7426efd13f21098f056f90ed940663706a3e8b475d02a20"
+        },
+        "multvae_fp16.npz": {
+          "bytes": 36892687,
+          "sha256": "b3fd062f15fea032ec024fe418971494ecc4844b72ac1216bd39bd21a55d002c"
+        },
+        "als_fp16.npz": {
+          "bytes": 5881255,
+          "sha256": "f8672aed5a41a3679ad463df51b30aab96eaa3dca049c4fe84debc7f7a85e52b"
+        }
+      },
+      "lifecycle_status": "production_active",
+      "role": "official_open_source_core30_release",
+      "license": "Apache-2.0 (trained exclusively on self-maintained Bangumi v0 public dataset; zero Kaggle/third-party dataset redistribution)"
+    },
+    "core30-freeze-tcut2022-v1": {
+      "schema_version": 1,
+      "model_version": "core30-freeze-tcut2022-v1",
+      "created_at_utc": "2026-12-08T09:03:24Z",
+      "dataset_version": "bangumi15m-tcut202207-decay3y",
+      "catalog_vector_version": 1796175844012,
+      "model_family": "Core30_Hybrid_EDLAE_MultVAEpp_ALSpp_EmbeddingGemma",
+      "hyperparams": {
+        "pack_format": "core30-fp16-v1",
+        "catalog_base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a",
+        "models": {
+          "edlae": {
+            "reg_lambda": 120.0,
+            "dropout_p": 0.6,
+            "min_item_interactions": 5,
+            "svd_rank": 192,
+            "res_topk": 80,
+            "bridge_reg": 30.0
+          },
+          "multvae_plus": {
+            "hidden_dim": 512,
+            "latent_dim": 256,
+            "tau": 0.12,
+            "epochs": 28,
+            "use_neg_channel": true,
+            "bridge_reg": 20.0
+          },
+          "als_plus": {
+            "factors": 128,
+            "regularization": 0.1,
+            "deg_reg_power": 0.15,
+            "alpha": 18.0,
+            "log_conf": true,
+            "iterations": 14,
+            "bridge_reg": 20.0
+          }
+        },
+        "serving_defaults": {
+          "recall_budget": 300,
+          "channel_quotas": {
+            "edlae": 0.38,
+            "multvae": 0.28,
+            "als": 0.2,
+            "core23": 0.16,
+            "new_item_bridge": 0.18
+          },
+          "edlae_neg_penalty": 0.2,
+          "adaptive_content_weights": {
+            "cold_le_14": 0.22,
+            "medium_le_49": 0.14,
+            "active_gt_49": 0.08
+          },
+          "warm_cf_weights": {
+            "edlae": 0.5,
+            "multvae": 0.34,
+            "als": 0.16
+          },
+          "cold_item_bridge_weights": {
+            "multvae_bridge": 0.42,
+            "edlae_bridge": 0.26,
+            "als_bridge": 0.14,
+            "core23_content": 0.18
+          },
+          "cold_item_scale": 0.82,
+          "pareto": {
+            "k_new_quota": 2,
+            "k_niche_quota": 3,
+            "mmr_lambda": 0.92,
+            "new_slots": [
+              5,
+              11,
+              15
+            ],
+            "niche_slots": [
+              13,
+              16,
+              18,
+              19
+            ]
+          },
+          "user_similarity_weights": {
+            "edlae_svd_192d": 0.4,
+            "als_128d": 0.25,
+            "core23_256d": 0.35
+          }
+        }
+      },
+      "quantization": "fp16",
+      "quality_gate_passed": true,
+      "validation_metrics": {},
+      "artifacts": {
+        "edlae_compact.npz": {
+          "bytes": 16655248,
+          "sha256": "5a2f9999a9746f10ec861e24a512a75d1d4fee925e69fb0517ceeae04af2ac1f"
+        },
+        "multvae_fp16.npz": {
+          "bytes": 33844399,
+          "sha256": "d6f37a00f2895c397bfc47f006deee65a708280294686d0e053b4086dafcc54e"
+        },
+        "als_fp16.npz": {
+          "bytes": 8319193,
+          "sha256": "4cdb672e48f68bbd890d9aaf852f942503281b23dbd5828a3ecfbb37e2bfc4a7"
+        }
+      },
+      "lifecycle_status": "archived_research_baseline",
+      "role": "historical_research_benchmark_tcut2022"
+    },
+    "core30-freeze-fresh2026-v1": {
+      "schema_version": 1,
+      "model_version": "core30-freeze-fresh2026-v1",
+      "created_at_utc": "2026-12-08T09:13:40Z",
+      "dataset_version": "fanji-fresh-202612-precut-decay3y",
+      "catalog_vector_version": 1796175844012,
+      "model_family": "Core30_Hybrid_EDLAE_MultVAEpp_ALSpp_EmbeddingGemma",
+      "hyperparams": {
+        "pack_format": "core30-fp16-v1",
+        "catalog_base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a",
+        "models": {
+          "edlae": {
+            "reg_lambda": 80.0,
+            "dropout_p": 0.6,
+            "min_item_interactions": 5,
+            "svd_rank": 192,
+            "res_topk": 80,
+            "bridge_reg": 30.0
+          },
+          "multvae_plus": {
+            "hidden_dim": 512,
+            "latent_dim": 256,
+            "tau": 0.12,
+            "epochs": 30,
+            "use_neg_channel": true,
+            "bridge_reg": 20.0
+          },
+          "als_plus": {
+            "factors": 128,
+            "regularization": 0.1,
+            "deg_reg_power": 0.15,
+            "alpha": 18.0,
+            "log_conf": true,
+            "iterations": 14,
+            "bridge_reg": 20.0
+          }
+        },
+        "serving_defaults": {
+          "recall_budget": 300,
+          "channel_quotas": {
+            "edlae": 0.38,
+            "multvae": 0.28,
+            "als": 0.2,
+            "core23": 0.16,
+            "new_item_bridge": 0.18
+          },
+          "edlae_neg_penalty": 0.2,
+          "adaptive_content_weights": {
+            "cold_le_14": 0.22,
+            "medium_le_49": 0.14,
+            "active_gt_49": 0.08
+          },
+          "warm_cf_weights": {
+            "edlae": 0.5,
+            "multvae": 0.34,
+            "als": 0.16
+          },
+          "cold_item_bridge_weights": {
+            "multvae_bridge": 0.42,
+            "edlae_bridge": 0.26,
+            "als_bridge": 0.14,
+            "core23_content": 0.18
+          },
+          "cold_item_scale": 0.82,
+          "pareto": {
+            "k_new_quota": 2,
+            "k_niche_quota": 3,
+            "mmr_lambda": 0.92,
+            "new_slots": [
+              5,
+              11,
+              15
+            ],
+            "niche_slots": [
+              13,
+              16,
+              18,
+              19
+            ]
+          },
+          "user_similarity_weights": {
+            "edlae_svd_192d": 0.4,
+            "als_128d": 0.25,
+            "core23_256d": 0.35
+          }
+        }
+      },
+      "quantization": "fp16",
+      "quality_gate_passed": true,
+      "validation_metrics": {},
+      "artifacts": {
+        "edlae_compact.npz": {
+          "bytes": 15768324,
+          "sha256": "1f5caedddb00aedd4df6ad1fbfc17fffb90ba6ee38b3b6aab425b43744df3ba9"
+        },
+        "multvae_fp16.npz": {
+          "bytes": 32023687,
+          "sha256": "cbe7db29101b393a86a7e8fd8e1bed80253ff49250ad232a48ca9fdda18d6f11"
+        },
+        "als_fp16.npz": {
+          "bytes": 8319193,
+          "sha256": "a4bec8265d377a49666c9511b6c7dbf4d33a5e4fd7e98a5a420e45cd0f0c4149"
+        }
+      },
+      "lifecycle_status": "archived_research_baseline",
+      "role": "historical_research_benchmark_fresh2026_precut"
+    },
+    "core30-freeze-mixed2026-v1": {
+      "schema_version": 1,
+      "model_version": "core30-freeze-mixed2026-v1",
+      "created_at_utc": "2026-12-08T09:20:47Z",
+      "dataset_version": "fanji-mixed-202612-precut-decay2y",
+      "catalog_vector_version": 1796175844012,
+      "model_family": "Core30_Hybrid_EDLAE_MultVAEpp_ALSpp_EmbeddingGemma",
+      "hyperparams": {
+        "pack_format": "core30-fp16-v1",
+        "catalog_base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a",
+        "models": {
+          "edlae": {
+            "reg_lambda": 120.0,
+            "dropout_p": 0.6,
+            "min_item_interactions": 5,
+            "svd_rank": 192,
+            "res_topk": 80,
+            "bridge_reg": 30.0
+          },
+          "multvae_plus": {
+            "hidden_dim": 512,
+            "latent_dim": 256,
+            "tau": 0.12,
+            "epochs": 22,
+            "use_neg_channel": true,
+            "bridge_reg": 20.0
+          },
+          "als_plus": {
+            "factors": 128,
+            "regularization": 0.1,
+            "deg_reg_power": 0.15,
+            "alpha": 18.0,
+            "log_conf": true,
+            "iterations": 14,
+            "bridge_reg": 20.0
+          }
+        },
+        "serving_defaults": {
+          "recall_budget": 300,
+          "channel_quotas": {
+            "edlae": 0.38,
+            "multvae": 0.28,
+            "als": 0.2,
+            "core23": 0.16,
+            "new_item_bridge": 0.18
+          },
+          "edlae_neg_penalty": 0.2,
+          "adaptive_content_weights": {
+            "cold_le_14": 0.22,
+            "medium_le_49": 0.14,
+            "active_gt_49": 0.08
+          },
+          "warm_cf_weights": {
+            "edlae": 0.5,
+            "multvae": 0.34,
+            "als": 0.16
+          },
+          "cold_item_bridge_weights": {
+            "multvae_bridge": 0.42,
+            "edlae_bridge": 0.26,
+            "als_bridge": 0.14,
+            "core23_content": 0.18
+          },
+          "cold_item_scale": 0.82,
+          "pareto": {
+            "k_new_quota": 2,
+            "k_niche_quota": 3,
+            "mmr_lambda": 0.92,
+            "new_slots": [
+              5,
+              11,
+              15
+            ],
+            "niche_slots": [
+              13,
+              16,
+              18,
+              19
+            ]
+          },
+          "user_similarity_weights": {
+            "edlae_svd_192d": 0.4,
+            "als_128d": 0.25,
+            "core23_256d": 0.35
+          }
+        }
+      },
+      "quantization": "fp16",
+      "quality_gate_passed": true,
+      "validation_metrics": {},
+      "artifacts": {
+        "edlae_compact.npz": {
+          "bytes": 22265882,
+          "sha256": "aa53790a37a5960c1351989f90e167222bdfc2dfd10965e0da23c59de2fa8485"
+        },
+        "multvae_fp16.npz": {
+          "bytes": 45472303,
+          "sha256": "45176311ac7da463de9639e6b5b3a7c4bf80fa1b93160f8b936dfdcf432e6c2a"
+        },
+        "als_fp16.npz": {
+          "bytes": 8319193,
+          "sha256": "22be86ff5de909ab36172e7bd72b1e8d9a6190dfdfe0362831add50a45e56cb1"
+        }
+      },
+      "lifecycle_status": "archived_research_baseline",
+      "role": "historical_research_benchmark_mixed2026_precut"
+    }
+  },
+  "updated_at_utc": "2026-12-08T13:33:05Z"
+}

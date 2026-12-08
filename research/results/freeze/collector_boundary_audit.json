@@ -1,0 +1,52 @@
+{
+  "audited_at_utc": "2026-12-08T08:49:26Z",
+  "boundary_audit_passed": true,
+  "collector_zone": {
+    "state_db_isolated_under_ignored_work_dir": true,
+    "salt_file_isolated_under_ignored_work_dir": true,
+    "queue_status_counts": {
+      "done_sparse": 190,
+      "done_valid": 20048,
+      "failed": 2,
+      "pending": 1777
+    },
+    "done_valid_by_stratum": {
+      "classic_mainstream": 3762,
+      "mid_niche": 10096,
+      "post2023_new": 6190
+    },
+    "full_reconciled_users": 25
+  },
+  "anonymous_training_zone": {
+    "base_shard_count": 73,
+    "reconcile_shard_count": 1,
+    "total_shard_rows": 5235991,
+    "merged_dedup_rows": 5227959,
+    "unique_anon_hashes": 20048,
+    "tombstone_reconciliation": {
+      "base_rows": 5228107,
+      "reconcile_shards": 1,
+      "reconciled_users": 25,
+      "purged_deleted_rows": 148,
+      "final_dedup_rows": 5227959
+    }
+  },
+  "invariants": {
+    "allowed_columns_exact": [
+      "anon_user_hash",
+      "subject_id",
+      "status",
+      "rating",
+      "updated_at"
+    ],
+    "schema_violations": 0,
+    "bad_hash_format_count": 0,
+    "raw_user_key_leak_count": 0,
+    "nsfw_or_unmapped_rows": 0,
+    "bad_status_rows": 0,
+    "bad_rating_rows": 0,
+    "done_valid_missing_from_shards": 0,
+    "extra_hashes_in_shards_vs_db": 0,
+    "manifest_salt_or_raw_key_leaks": 0
+  }
+}

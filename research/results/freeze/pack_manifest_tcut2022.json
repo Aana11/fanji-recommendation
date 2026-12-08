@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "model_version": "core30-freeze-tcut2022-v1",
+  "created_at_utc": "2026-12-08T09:03:24Z",
+  "dataset_version": "bangumi15m-tcut202207-decay3y",
+  "catalog_vector_version": 1796175844012,
+  "model_family": "Core30_Hybrid_EDLAE_MultVAEpp_ALSpp_EmbeddingGemma",
+  "hyperparams": {
+    "pack_format": "core30-fp16-v1",
+    "catalog_base_sha256": "b4ca88705c47048198052fad59506d0ed18c02a3c139b4a0f564dc6fd4c3ed7a",
+    "models": {
+      "edlae": {
+        "reg_lambda": 120.0,
+        "dropout_p": 0.6,
+        "min_item_interactions": 5,
+        "svd_rank": 192,
+        "res_topk": 80,
+        "bridge_reg": 30.0
+      },
+      "multvae_plus": {
+        "hidden_dim": 512,
+        "latent_dim": 256,
+        "tau": 0.12,
+        "epochs": 28,
+        "use_neg_channel": true,
+        "bridge_reg": 20.0
+      },
+      "als_plus": {
+        "factors": 128,
+        "regularization": 0.1,
+        "deg_reg_power": 0.15,
+        "alpha": 18.0,
+        "log_conf": true,
+        "iterations": 14,
+        "bridge_reg": 20.0
+      }
+    },
+    "serving_defaults": {
+      "recall_budget": 300,
+      "channel_quotas": {
+        "edlae": 0.38,
+        "multvae": 0.28,
+        "als": 0.2,
+        "core23": 0.16,
+        "new_item_bridge": 0.18
+      },
+      "edlae_neg_penalty": 0.2,
+      "adaptive_content_weights": {
+        "cold_le_14": 0.22,
+        "medium_le_49": 0.14,
+        "active_gt_49": 0.08
+      },
+      "warm_cf_weights": {
+        "edlae": 0.5,
+        "multvae": 0.34,
+        "als": 0.16
+      },
+      "cold_item_bridge_weights": {
+        "multvae_bridge": 0.42,
+        "edlae_bridge": 0.26,
+        "als_bridge": 0.14,
+        "core23_content": 0.18
+      },
+      "cold_item_scale": 0.82,
+      "pareto": {
+        "k_new_quota": 2,
+        "k_niche_quota": 3,
+        "mmr_lambda": 0.92,
+        "new_slots": [
+          5,
+          11,
+          15
+        ],
+        "niche_slots": [
+          13,
+          16,
+          18,
+          19
+        ]
+      },
+      "user_similarity_weights": {
+        "edlae_svd_192d": 0.4,
+        "als_128d": 0.25,
+        "core23_256d": 0.35
+      }
+    }
+  },
+  "quantization": "fp16",
+  "quality_gate_passed": true,
+  "validation_metrics": {},
+  "artifacts": {
+    "edlae_compact.npz": {
+      "bytes": 16655248,
+      "sha256": "5a2f9999a9746f10ec861e24a512a75d1d4fee925e69fb0517ceeae04af2ac1f"
+    },
+    "multvae_fp16.npz": {
+      "bytes": 33844399,
+      "sha256": "d6f37a00f2895c397bfc47f006deee65a708280294686d0e053b4086dafcc54e"
+    },
+    "als_fp16.npz": {
+      "bytes": 8319193,
+      "sha256": "4cdb672e48f68bbd890d9aaf852f942503281b23dbd5828a3ecfbb37e2bfc4a7"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+Fanji Recommendation Core 3.0
+Copyright 2026 Aana11 / Fanji Project
+
+This product includes software developed under the Apache License, Version 2.0.
+
+========================================================================
+Third-Party Data, Models, and Algorithmic Attribution
+========================================================================
+
+1. Bangumi Public Metadata & Archive
+   - Public anime metadata and relation graph derived from Bangumi Archive
+     (https://github.com/bangumi/Archive, CC0 / public data archive) and
+     public Bangumi v0 REST API endpoints.
+   - No user-level interaction datasets, usernames, comments, or collector
+     state databases are redistributed in this repository.
+
+2. Google EmbeddingGemma 300M
+   - Semantic content vectors (256D L2-normalized) are generated externally
+     using `google/embeddinggemma-300m` subject to the Gemma Terms of Use
+     (https://ai.google.dev/gemma/terms).
+   - Model weights for EmbeddingGemma are NOT redistributed in this repository.
+
+3. Historical Benchmark Reference (`bangumi15M`)
+   - Historical 2008-2023 comparison benchmarks reported in `research/reports/`
+     were evaluated offline against the public Kaggle `bangumi15M` snapshot.
+   - Because `bangumi15M` does not declare a permissive redistribution license,
+     neither the raw dataset nor any model trained on `bangumi15M` is
+     redistributed in this repository or its public GitHub Releases.
+   - Official public Core 3.0 model packs (`core30-v3.0.0-fresh202612` and
+     subsequent releases) are trained exclusively on self-maintained
+     anonymized public Bangumi v0 aggregates.
+
+4. Algorithmic References (Clean-Room Implementations)
+   - All Python implementations in `fanji_rec/` and `research/src/` are original
+     clean-room implementations authored for this project based on published
+     peer-reviewed literature (Steck WWW 2019, Steck KDD 2020, Liang et al.
+     WWW 2018, Hu et al. ICDM 2008, Zhou et al. AAIM 2008, He et al. SIGIR 2020,
+     Carbonell & Goldstein SIGIR 1998).
+   - No third-party GPL/AGPL or unlicensed code is copied into this repository.

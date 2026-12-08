@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fanji-recommendation"
+version = "3.0.0"
+description = "Fanji Recommendation Core 3.0: Hybrid collaborative filtering, EmbeddingGemma 256D zero-shot content bridge, and pure-NumPy/SciPy CPU serving."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=1.26,<3.0",
+  "scipy>=1.11,<2.0",
+]
+
+[project.optional-dependencies]
+train = [
+  "torch>=2.5",
+  "pandas>=2.2",
+  "pyarrow>=17.0",
+  "scikit-learn>=1.5",
+]
+
+[tool.setuptools.packages.find]
+include = ["fanji_rec*"]
