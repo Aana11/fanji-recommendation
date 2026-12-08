@@ -6,7 +6,8 @@ Wants=network-online.target fanji-rec-tunnel.service
 [Service]
 Type=simple
 User=fanji-rec
-Group=fanji-public
+Group=fanji-rec
+SupplementaryGroups=fanji-public
 WorkingDirectory=/opt/fanji-rec-core/app
 Environment=PYTHONUNBUFFERED=1
 Environment=OPENBLAS_NUM_THREADS=1
@@ -25,8 +26,8 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
 CPUQuota=100%
-MemoryHigh=700M
-MemoryMax=900M
+MemoryHigh=1100M
+MemoryMax=1400M
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
