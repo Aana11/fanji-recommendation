@@ -25,6 +25,23 @@ Fanji Recommendation Core 3.0 operates on a **Local GPU Training + Autonomous Se
 
 ---
 
+## App integration on the existing serving instance
+
+- `POST /recommend/v3/recommend` accepts `collections` and `algorithm: "pareto"`. Direct callers may opt into cold start
+  with `allowColdStart: true`, including when all supplied items are outside the non-NSFW catalog. Older clients receive the
+  existing 422 for an empty history. Pareto orders and explanations use the same engine path as Web Lab's `/compare`.
+- Only work ID, collection status, rating and an optional timestamp are consumed for direct collections. Fanji rounds known
+  preference times to whole days and excludes private entries. The body is not written back to the collection proxy,
+  collector, training data, feedback database or access log. Core inference shares the bounded inference pool with hybrid
+  similarity. Model and catalog versions come from the one engine snapshot held for each request.
+- App cards include bounded Archive tags, staff, episode count and series facts. `GET /recommend/v3/catalog/continuations`
+  publishes the same non-NSFW graph to every caller, without any history in the request. Predecessors must be known and
+  non-NSFW. The server caches the serialized and compressed graph per catalog version. The app checks completion and
+  exclusions on-device.
+- Activate a verified application artifact on the existing `fanji-rec-core` service with the matching nginx include.
+  The catalog, model pack and rollback links remain reusable. Existing Lab routes and the separate legacy recall endpoints
+  remain compatible. Verify the cold route, continuations, and the matching Pareto result before shipping the app.
+
 ## 2. Periodic Retraining on Local RTX 5070 (Recommended Monthly / Quarterly)
 
 1. **Pull audited anonymous shards ONLY** (never copy `collector_state.sqlite3` or `local_anon_salt.txt`):

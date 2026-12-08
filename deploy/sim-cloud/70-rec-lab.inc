@@ -1,6 +1,6 @@
 # Placed in /etc/nginx/bangumi-recommendation/70-rec-lab.inc (HTTPS server {} context).
 # Uses ^~ /recommend/v3/ prefix to take strict precedence over fallback /recommend/ 404.
-location ~ ^/recommend/v3/(health|status|models|presets|catalog/search|similar|feedback/stats)$ {
+location ~ ^/recommend/v3/(health|status|models|presets|catalog/search|catalog/continuations|similar|feedback/stats)$ {
     limit_req zone=fanji_rec_lab_read burst=20 nodelay;
     limit_req_status 429;
     limit_conn fanji_rec_lab_conn 8;

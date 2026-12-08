@@ -87,6 +87,10 @@ def _write_synthetic_snapshot(
             "relatedIds": [],
             "seriesMemberIds": [sid],
         }
+        if sid in (148, 149):
+            rec.update(seriesKey="series:148", entrySubjectId=148, seriesMemberIds=[148, 149])
+            if sid == 149:
+                rec.update(predecessorIds=[148], relationType="sequel")
         lines.append(json.dumps(rec, ensure_ascii=False))
 
     subj_bytes = ("\n".join(lines) + "\n").encode("utf-8")
@@ -276,9 +280,25 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertEqual(len(rec["items"]), 10)
             self.assertIn("explanation", rec["items"][0])
 
-            st, _, cmp_res = req_json("POST", "/recommend/v3/compare", {"collections": cols, "topK": 8})
+            self.assertEqual(rec["items"][0]["episodes"], "12")
+            st, _, cmp_res = req_json("POST", "/recommend/v3/compare", {"collections": cols, "topK": 10})
             self.assertEqual(st, 200)
             self.assertEqual(set(cmp_res["results"].keys()), set(SUPPORTED_ALGORITHMS))
+            self.assertEqual(rec["items"], cmp_res["results"]["pareto"]["items"])
+            with self.assertRaises(urllib.error.HTTPError) as legacy_empty:
+                req_json("POST", "/recommend/v3/recommend", {"collections": []})
+            self.assertEqual(legacy_empty.exception.code, 422)
+            legacy_empty.exception.close()
+            st, headers, cold = req_json("POST", "/recommend/v3/recommend", {"collections": [], "allowColdStart": True})
+            self.assertEqual(st, 200)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertTrue(cold["userProfile"]["coldStart"])
+            self.assertEqual(cold["userProfile"]["matchedAnimeCount"], 0)
+            self.assertEqual(len(cold["items"]), 20)
+            st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
+            self.assertEqual(st, 200)
+            self.assertEqual([card["subjectId"] for card in continuation["items"]], [149])
+            self.assertEqual(continuation["items"][0]["predecessorIds"], [148])
 
             st, _, blind = req_json("POST", "/recommend/v3/blind", {"collections": cols, "topK": 8})
             self.assertEqual(st, 200)
@@ -303,6 +323,10 @@ class TestCore30V2AndServing(unittest.TestCase):
             st, _, sim_new = req_json("GET", "/recommend/v3/similar?subjectId=5099&topK=5")
             self.assertEqual(st, 200)
             self.assertTrue(sim_new["query"]["isZeroShotBridge"])
+            self.assertEqual(sim_new["catalogVectorVersion"], 3003)
+            _, _, reloaded_continuation = req_json("GET", "/recommend/v3/catalog/continuations")
+            self.assertEqual(reloaded_continuation["catalogVectorVersion"], 3003)
+            self.assertEqual(reloaded_continuation["items"], continuation["items"])
         finally:
             srv.shutdown()
             srv.server_close()

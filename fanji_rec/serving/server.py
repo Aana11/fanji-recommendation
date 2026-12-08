@@ -18,6 +18,7 @@ import gzip
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
 import re
@@ -545,6 +546,16 @@ class EngineRuntime:
             "studio": sub.studio,
             "tags": list(sub.content_tags[:6]),
             "coverUrl": cover_url,
+            "episodes": sub.episodes,
+            "filterTags": list(sub.tags[:100]),
+            "metaTags": list(sub.meta_tags[:40]),
+            "staff": dict(sub.staff),
+            "seriesKey": sub.series_key,
+            "seriesMemberIds": list(sub.series_member_ids),
+            "relationKnown": sub.relation_known,
+            "relationType": sub.relation_type,
+            "isMainline": sub.is_mainline,
+            "predecessorIds": list(sub.predecessor_ids),
             "bgmUrl": f"https://bgm.tv/subject/{sub.subject_id}",
         }
         if explanation is not None:
@@ -621,11 +632,14 @@ def _build_history_from_collections(
     for item in collections[:600]:
         if not isinstance(item, dict):
             continue
-        sid = int(item.get("subjectId") or item.get("subject_id") or 0)
-        st = int(item.get("status") or item.get("type") or 2)
-        rt = float(item.get("rating") or item.get("rate") or 0.0)
-        ts = float(item.get("updatedAt") or item.get("updated_at") or 0.0)
-        if st < 1 or st > 5:
+        try:
+            sid = int(item.get("subjectId") or item.get("subject_id") or 0)
+            st = int(item.get("status") or item.get("type") or 2)
+            rt = float(item.get("rating") or item.get("rate") or 0.0)
+            ts = float(item.get("updatedAt") or item.get("updated_at") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if st < 1 or st > 5 or not math.isfinite(rt) or not math.isfinite(ts):
             continue
         idx = catalog.id_to_idx.get(sid, -1)
         if idx < 0 or catalog.subjects[idx].nsfw:
@@ -652,6 +666,37 @@ def make_http_handler(runtime: EngineRuntime):
     infer_limiter = RateLimiter(max_requests=30, window_sec=60.0)
     read_limiter = RateLimiter(max_requests=120, window_sec=60.0)
 
+    continuation_lock = threading.Lock()
+    continuation_cache: Tuple[int, bytes, bytes] = (0, b"", b"")
+
+    def continuation_response(catalog: Catalog) -> Tuple[bytes, bytes]:
+        nonlocal continuation_cache
+        with continuation_lock:
+            version, raw, compressed = continuation_cache
+            if version == catalog.vector_version and raw:
+                return raw, compressed
+            subjects = [sub for sub in catalog.subjects if not sub.nsfw and sub.relation_known
+                        and sub.is_mainline and sub.relation_type != "ambiguous" and sub.predecessor_ids
+                        and all(catalog.id_to_idx.get(sid) is not None
+                                and not catalog.subjects[catalog.id_to_idx[sid]].nsfw
+                                for sid in sub.predecessor_ids)]
+            obj = {
+                "catalogVectorVersion": catalog.vector_version,
+                "items": [{
+                    "subjectId": sub.subject_id, "name": sub.name, "nameCn": sub.name_cn,
+                    "score": sub.score, "ratingTotal": sub.rating_total, "rank": sub.rank,
+                    "date": sub.date, "platform": sub.platform, "episodes": sub.episodes,
+                    "seriesKey": sub.series_key, "predecessorIds": sub.predecessor_ids,
+                } for sub in subjects],
+                "series": {key: [catalog.subjects[i].subject_id for i in catalog.series_to_indices[key]
+                                 if not catalog.subjects[i].nsfw]
+                           for key in sorted({sub.series_key for sub in subjects if sub.series_key})},
+            }
+            raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            compressed = gzip.compress(raw, compresslevel=5, mtime=0)
+            continuation_cache = (catalog.vector_version, raw, compressed)
+            return raw, compressed
+
     class RecHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -667,8 +712,12 @@ def make_http_handler(runtime: EngineRuntime):
 
         def _send_json(self, status: int, data: dict, cache_control: str = "no-store", extra_headers: Optional[dict] = None) -> None:
             raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self._send_payload(status, raw, cache_control, extra_headers)
+
+        def _send_payload(self, status: int, raw: bytes, cache_control: str,
+                          extra_headers: Optional[dict] = None, compressed: bytes = b"") -> None:
             use_gzip = len(raw) >= 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
-            body = gzip.compress(raw, compresslevel=5) if use_gzip else raw
+            body = (compressed or gzip.compress(raw, compresslevel=5)) if use_gzip else raw
 
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -747,7 +796,8 @@ def make_http_handler(runtime: EngineRuntime):
                 return {"status": 400, "error": "MISSING_INPUT", "message": "请提供 Bangumi 用户名/数字 ID、示例画像或收藏列表"}, None
 
             history, timestamps, stats = _build_history_from_collections(collections, eng.catalog)
-            if len(history) < 1:
+            allow_empty = source_meta.get("source") == "direct_collections" and body.get("allowColdStart") is True
+            if not history and not allow_empty:
                 return {"status": 422, "error": "EMPTY_COLLECTION", "message": "未匹配到可用的非 NSFW 公开动画收藏记录"}, None
             return None, (history, timestamps, stats, source_meta)
 
@@ -803,6 +853,12 @@ def make_http_handler(runtime: EngineRuntime):
                 self._send_json(200, runtime.feedback.stats(), cache_control="no-store")
                 return
 
+            if path in ("/recommend/v3/catalog/continuations", "/catalog/continuations"):
+                catalog = runtime.engine().catalog
+                raw, compressed = continuation_response(catalog)
+                self._send_payload(200, raw, "public, max-age=3600", compressed=compressed)
+                return
+
             if path in ("/recommend/v3/catalog/search", "/catalog/search"):
                 q = (qs.get("q") or [""])[0][:80]
                 limit = max(1, min(25, int((qs.get("limit") or ["12"])[0]) if (qs.get("limit") or ["12"])[0].isdigit() else 12))
@@ -830,12 +886,17 @@ def make_http_handler(runtime: EngineRuntime):
                     mode = "hybrid"
                 top_k_s = (qs.get("topK") or ["16"])[0]
                 top_k = max(1, min(30, int(top_k_s) if top_k_s.isdigit() else 16))
-                eng = runtime.engine()
+                if not infer_sem.acquire(blocking=False):
+                    self._send_json(503, {"error": "INFERENCE_BUSY"})
+                    return
                 try:
+                    eng = runtime.engine()
                     sims, meta = eng.similar_items(int(sid_str), top_k=top_k, mode=mode)
                 except KeyError:
                     self._send_json(404, {"error": "SUBJECT_NOT_FOUND", "message": "目录中未找到该非 NSFW 动画条目"})
                     return
+                finally:
+                    infer_sem.release()
                 q_sub = eng.catalog.subjects[eng.catalog.id_to_idx[int(sid_str)]]
                 all_sids = [q_sub.subject_id] + [r["subjectId"] for r in sims]
                 covers = runtime.cover_lookup.lookup(all_sids)
@@ -854,6 +915,7 @@ def make_http_handler(runtime: EngineRuntime):
                 runtime.bump_requests()
                 self._send_json(200, {
                     "modelVersion": eng.manifest.get("model_version", ""),
+                    "catalogVectorVersion": eng.catalog.vector_version,
                     "query": {
                         **runtime.format_subject_card(q_sub, cover_url=covers.get(q_sub.subject_id, "")),
                         "trainedInteractions": int(eng.item_train_counts[q_sub.idx]),
@@ -948,9 +1010,14 @@ def make_http_handler(runtime: EngineRuntime):
                     "tasteClusters": int(len(prof.cluster_vectors)),
                 }
 
-                top_k = max(5, min(30, int(body.get("topK") or 20)))
+                requested_k = body.get("topK", 20)
+                if type(requested_k) is not int:
+                    self._send_json(400, {"error": "INVALID_TOP_K"})
+                    return
+                top_k = max(5, min(30, requested_k))
 
                 if path in ("/recommend/v3/recommend", "/recommend"):
+                    user_summary["coldStart"] = bool(prof.cold_start)
                     algo = str(body.get("algorithm") or "pareto").lower()
                     if algo not in SUPPORTED_ALGORITHMS:
                         self._send_json(400, {"error": "INVALID_ALGORITHM", "supported": list(SUPPORTED_ALGORITHMS)})
@@ -987,6 +1054,7 @@ def make_http_handler(runtime: EngineRuntime):
                     return
 
                 if path in ("/recommend/v3/compare", "/compare"):
+                    user_summary["coldStart"] = bool(prof.cold_start)
                     req_algos = body.get("algorithms") or list(SUPPORTED_ALGORITHMS)
                     algos = [str(a).lower() for a in req_algos if str(a).lower() in SUPPORTED_ALGORITHMS][:6]
                     if not algos:
