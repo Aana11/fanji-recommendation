@@ -78,7 +78,8 @@ def _write_synthetic_snapshot(
             "metaTags": [],
             "staff": {"动画制作": studios[sid % len(studios)]},
             "relationKnown": True,
-            "relationType": "standalone",
+            "relationType": "entry",
+            "graphVersion": "a" * 64,
             "seriesKey": f"series:{sid}",
             "ipKey": f"ip:{sid}",
             "isMainline": True,
@@ -281,6 +282,7 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertIn("explanation", rec["items"][0])
 
             self.assertEqual(rec["items"][0]["episodes"], "12")
+            self.assertEqual(rec["items"][0]["graphVersion"], "a" * 64)
             st, _, cmp_res = req_json("POST", "/recommend/v3/compare", {"collections": cols, "topK": 10})
             self.assertEqual(st, 200)
             self.assertEqual(set(cmp_res["results"].keys()), set(SUPPORTED_ALGORITHMS))

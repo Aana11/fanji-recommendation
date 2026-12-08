@@ -70,6 +70,7 @@ class SubjectMeta:
     series_member_ids: Tuple[int, ...]
     bayes_quality: float
     staff: Tuple[Tuple[str, str], ...] = ()
+    graph_version: str = ""
 
     @property
     def display_title(self) -> str:
@@ -290,6 +291,7 @@ class Catalog:
                 related_ids=tuple(int(x) for x in (r.get("relatedIds") or ())),
                 series_member_ids=tuple(int(x) for x in (r.get("seriesMemberIds") or ())),
                 bayes_quality=bayes_q,
+                graph_version=str(r.get("graphVersion") or ""),
                 staff=tuple((key, staff[key]) for key in ("动画制作", "制作公司", "制作", "製作", "导演", "監督", "原作")
                             if isinstance(staff.get(key), str) and staff[key]),
             ))

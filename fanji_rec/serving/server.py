@@ -553,6 +553,7 @@ class EngineRuntime:
             "seriesKey": sub.series_key,
             "seriesMemberIds": list(sub.series_member_ids),
             "relationKnown": sub.relation_known,
+            "graphVersion": sub.graph_version,
             "relationType": sub.relation_type,
             "isMainline": sub.is_mainline,
             "predecessorIds": list(sub.predecessor_ids),
