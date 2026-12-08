@@ -329,6 +329,19 @@ class TestCore30V2AndServing(unittest.TestCase):
             _, _, reloaded_continuation = req_json("GET", "/recommend/v3/catalog/continuations")
             self.assertEqual(reloaded_continuation["catalogVectorVersion"], 3003)
             self.assertEqual(reloaded_continuation["items"], continuation["items"])
+
+            next_pack = self.state_dir / "models" / "core30-test-next"
+            shutil.copytree(self.pack_v1, next_pack)
+            manifest_path = next_pack / "pack_manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["model_version"] = "core30-test-next"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            ctl.cmd_activate(self.state_dir, "core30-test-next", self.snap_v1, None)
+            self.assertTrue(runtime.reload(force=False)["reloaded"])
+            _, _, updated = req_json("POST", "/recommend/v3/recommend", {"collections": cols, "topK": 10})
+            self.assertEqual(updated["modelVersion"], "core30-test-next")
+            self.assertEqual(updated["catalogVectorVersion"], 3003)
+            self.assertEqual(rec["modelVersion"], "core30-test-v1")
         finally:
             srv.shutdown()
             srv.server_close()
