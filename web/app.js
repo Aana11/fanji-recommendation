@@ -1,4 +1,13 @@
-import { ALGO_META, TRACK_A_HEADERS, TRACK_A_ROWS, TRACK_B_HEADERS, TRACK_B_ROWS } from "./benchmark-data.js";
+import {
+  ALGO_META,
+  TRACK_A_HEADERS,
+  TRACK_A_ROWS,
+  TRACK_B_HEADERS,
+  TRACK_B_ROWS,
+  TRACK_C_HEADERS,
+  TRACK_C_ROWS,
+  USER_SIM_MODE_META,
+} from "./benchmark-data.js";
 
 // Production API base (override via ?api=http://127.0.0.1:8088 for local testing)
 const urlParams = new URLSearchParams(window.location.search);
@@ -10,6 +19,14 @@ const CARD_FEEDBACK = {
 };
 
 const CARD_FEEDBACK_ICONS = { very_accurate: "✦", interested: "♡", neutral: "⊖", not_interested: "⊗" };
+
+const SIM_FEEDBACK = {
+  very_accurate: "✦ 非常准确",
+  accurate: "✓ 基本准确",
+  overestimated: "↑ 分数偏高",
+  underestimated: "↓ 分数偏低",
+  inaccurate: "⊗ 明显不准",
+};
 
 const state = {
   activeTab: "lab",
@@ -26,6 +43,12 @@ const state = {
   cardVotes: new Map(),
   pendingVotes: new Set(),
   feedbackStats: null,
+  presets: [],
+  usimMode: "hybrid",
+  usimSrcA: "preset",
+  usimSrcB: "preset",
+  usimLastCompare: null,
+  usimVotes: new Map(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -77,6 +100,7 @@ function renderBenchmarkTables() {
   };
   build("table-track-a", TRACK_A_HEADERS, TRACK_A_ROWS);
   build("table-track-b", TRACK_B_HEADERS, TRACK_B_ROWS);
+  build("table-track-c", TRACK_C_HEADERS, TRACK_C_ROWS);
 }
 
 function renderAlgoPills() {
@@ -443,6 +467,25 @@ function renderScoreboard(stats = state.feedbackStats) {
         <div class="stat-box-sub">${wins} 胜 / ${losses} 负 / ${ties} 平</div>
       </div>`;
     }).join("");
+
+  const simBoard = $("usim-feedback-scoreboard");
+  if (simBoard && stats.similarityBySource?.all) {
+    simBoard.innerHTML = Object.entries(USER_SIM_MODE_META)
+      .map(([id, meta]) => {
+        const counts = stats.similarityBySource.all[id] || {};
+        const total = Object.values(counts).reduce((a, b) => a + b, 0);
+        const pos = (counts.very_accurate || 0) + (counts.accurate || 0);
+        const acc = total ? `${Math.round((100 * pos) / total)}% 认可` : "暂无投票";
+        const breakdown = Object.entries(SIM_FEEDBACK)
+          .map(([k, lbl]) => `<span>${lbl.slice(2)} <strong>${counts[k] || 0}</strong></span>`)
+          .join("");
+        return `<div class="stat-box">
+          <div class="stat-box-title">${esc(meta.name)}</div>
+          <div class="stat-box-val" style="font-size:17px;">${acc}</div>
+          <div class="feedback-counts" style="margin-top:6px;font-size:12px;">${breakdown}</div>
+        </div>`;
+      }).join("");
+  }
 }
 
 async function loadScoreboard() {
@@ -602,6 +645,11 @@ function renderStatusCards(st) {
         .map((m) => `${m.modelVersion}${m.isCurrent ? " (当前)" : m.isRollbackTarget ? " (回退点)" : ""}`)
         .join(" · ") || "—",
     },
+    ...(st.userSimilarity ? [{
+      title: "用户相似度引擎",
+      val: st.userSimilarity.profileAlgoVersion || "user-sim-v1",
+      sub: `校准 ${st.userSimilarity.calibrationSource || "—"} · 上限 ${st.userSimilarity.maxHistoryItems || 2000} 部 · 初始化 ${st.userSimilarity.initTimeMs || 0} ms`,
+    }] : []),
   ];
   grid.innerHTML = cards
     .map(
@@ -646,7 +694,8 @@ async function loadPresets() {
   const row = $("preset-row");
   try {
     const res = await apiJson("/presets");
-    (res.presets || []).forEach((p) => {
+    state.presets = res.presets || [];
+    state.presets.forEach((p) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "chip-btn";
@@ -664,13 +713,424 @@ async function loadPresets() {
       });
       row.appendChild(btn);
     });
+    populateUserSimPresets();
   } catch {
-    // fallback if offline
+    populateUserSimPresets();
   }
 }
 
+// ---------------------------------------------------------------------------
+// Dual-User Interest Similarity & Similar-User Retrieval Lab
+// ---------------------------------------------------------------------------
+
+function showUsimError(msg) {
+  const el = $("usim-error");
+  if (!msg) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function populateUserSimPresets() {
+  const presets = state.presets.length
+    ? state.presets
+    : [
+        { id: "scifi_thriller", label: "科幻悬疑 / 硬核剧情向" },
+        { id: "slice_of_life", label: "日常治愈 / 青春音乐向" },
+        { id: "recent_seasonal", label: "2024–2026 新番追更向" },
+        { id: "arthouse_niche", label: "文艺作者向 / 风格化佳作" },
+        { id: "romance_drama", label: "恋爱群像 / 细腻情感向" },
+        { id: "shonen_adventure", label: "热血冒险 / 奇幻战斗向" },
+      ];
+  const opts = presets.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
+  $("usim-a-preset").innerHTML = opts;
+  $("usim-b-preset").innerHTML = opts;
+  $("usim-a-preset").value = presets[0]?.id || "scifi_thriller";
+  $("usim-b-preset").value = presets[3]?.id || presets[1]?.id || "arthouse_niche";
+}
+
+function setUsimSource(side, src) {
+  if (side === "a") state.usimSrcA = src;
+  else state.usimSrcB = src;
+  const tabs = document.querySelector(`[data-usim-src-tabs="${side}"]`);
+  if (tabs) tabs.querySelectorAll(".source-tab").forEach((b) => b.classList.toggle("active", b.dataset.src === src));
+  $(`usim-${side}-preset`).classList.toggle("hidden", src !== "preset");
+  $(`usim-${side}-username`).classList.toggle("hidden", src !== "username");
+  $(`usim-${side}-sparse`).classList.toggle("hidden", src !== "sparse");
+}
+
+function readUsimSide(side) {
+  const src = side === "a" ? state.usimSrcA : state.usimSrcB;
+  const label = side === "a" ? "用户 A" : "用户 B";
+  if (src === "preset") {
+    const pid = $(`usim-${side}-preset`).value;
+    return { presetId: pid };
+  }
+  if (src === "username") {
+    const u = $(`usim-${side}-username`).value.trim();
+    if (!u) throw new Error(`请输入${label}的 Bangumi 用户名或数字 ID`);
+    return { username: u };
+  }
+  const raw = $(`usim-${side}-sparse`).value;
+  const ids = raw
+    .split(/[^0-9]+/)
+    .map((x) => Number(x))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  if (!ids.length) throw new Error(`请在${label}的稀疏 ID 框中至少输入 1 个有效的 Bangumi 动画 ID`);
+  return { subjectIds: [...new Set(ids)], displayName: `${label}（${ids.length} 部稀疏 ID）` };
+}
+
+function renderUsimModePills() {
+  const wrap = $("usim-mode-pills");
+  wrap.innerHTML = Object.entries(USER_SIM_MODE_META)
+    .map(
+      ([id, m]) => `
+      <button type="button" class="pill-btn ${state.usimMode === id ? "active" : ""}" data-usim-mode="${id}" title="${esc(m.desc)}">
+        <span>${esc(m.name)}</span>
+      </button>`
+    )
+    .join("");
+  wrap.querySelectorAll("[data-usim-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.usimMode = btn.dataset.usimMode;
+      renderUsimModePills();
+      if (state.usimLastCompare) runUserCompare();
+    });
+  });
+}
+
+function renderUsimProfileCol(title, badgeCls, u) {
+  const modeLabel = u.inputMode === "rich_history" ? "丰富收藏画像" : "稀疏 ID 画像";
+  const tierLabels = { light: "轻度 (≤19)", medium: "中等 (20-99)", heavy: "重度 (100-299)", ultra_heavy: "超重度 (300+)" };
+  const w = u.effectiveWeights || {};
+  const wStr = Object.keys(w).length
+    ? `语义 ${Math.round((w.semantic || 0) * 100)}% · ALS ${Math.round((w.als || 0) * 100)}% · VAE ${Math.round((w.multvae || 0) * 100)}% · EDLAE ${Math.round((w.edlae || 0) * 100)}%`
+    : "";
+  return `
+    <div class="compare-col-head">
+      <span><span class="user-badge ${badgeCls}" style="margin-right:6px;">${esc(title)}</span>${esc(u.displayName || title)}</span>
+      <span class="tag-pill ${u.inputMode === "rich_history" ? "green" : "blue"}">${modeLabel}</span>
+    </div>
+    <div class="card-meta" style="margin-top:0;margin-bottom:8px;">
+      <span>匹配 ${u.matchedAnimeCount} 部非 NSFW</span>
+      <span>${tierLabels[u.activityTier] || u.activityTier}</span>
+      <span>协同暖覆盖 ${Math.round((u.warmCoverage || 0) * 100)}%</span>
+      <span>小众指数 ${(u.nicheScore || 1).toFixed(2)}</span>
+      <span>多元离散度 ${(u.diversityScore || 0).toFixed(2)}</span>
+      <span>${u.tasteClusters || 0} 个兴趣簇</span>
+    </div>
+    ${wStr ? `<div class="muted" style="font-size:12px;margin-bottom:8px;">自适应融合权重：${wStr}</div>` : ""}
+    <div class="card-badges">
+      ${(u.topTags || []).slice(0, 7).map((t) => `<span class="tag-pill orange">${esc(t)}</span>`).join("")}
+    </div>`;
+}
+
+function renderSimFeedbackGroup(token) {
+  if (!token) return "";
+  const cur = state.usimVotes.get(token);
+  return `<div class="vote-group" data-usim-fb-token="${esc(token)}" role="group" aria-label="评价相似度准确度">
+    ${Object.entries(SIM_FEEDBACK)
+      .map(
+        ([v, label]) =>
+          `<button type="button" class="vote-btn" data-usim-vote="${v}" aria-pressed="${String(cur === v)}">${label}</button>`
+      )
+      .join("")}
+  </div>`;
+}
+
+function bindUsimFeedback(root) {
+  root.querySelectorAll("[data-usim-fb-token]").forEach((group) => {
+    const token = group.dataset.usimFbToken;
+    group.querySelectorAll("[data-usim-vote]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const vote = btn.dataset.usimVote;
+        group.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        try {
+          const res = await apiJson("/feedback", {
+            method: "POST",
+            body: JSON.stringify({ kind: "similarity_vote", similarityFeedbackToken: token, vote }),
+          });
+          state.usimVotes.set(token, res.vote);
+          group.querySelectorAll("[data-usim-vote]").forEach((b) => {
+            b.setAttribute("aria-pressed", String(b.dataset.usimVote === res.vote));
+          });
+          if (res.stats) renderScoreboard(res.stats);
+        } catch (err) {
+          showUsimError(`相似度反馈提交失败：${err.message}`);
+        } finally {
+          group.querySelectorAll("button").forEach((b) => (b.disabled = false));
+        }
+      });
+    });
+  });
+}
+
+function renderUserCompareResult(data) {
+  const pairLabels = {
+    rich_vs_rich: "丰富画像 vs 丰富画像",
+    sparse_vs_sparse: "稀疏 ID vs 稀疏 ID",
+    rich_vs_sparse: "跨源：丰富画像 vs 稀疏 ID",
+  };
+  const exp = data.explanation || {};
+  $("usim-hero-card").innerHTML = `
+    <div class="sim-hero-top">
+      <div>
+        <div class="hero-eyebrow" style="margin-bottom:4px;">${esc(USER_SIM_MODE_META[data.mode]?.name || data.mode)} · ${esc(data.modelVersion)}</div>
+        <div class="sim-score-block">
+          <span class="sim-score-big">${Number(data.score).toFixed(1)}%</span>
+          <span class="sim-tier-pill">${esc(data.tier?.label || "")}</span>
+          <span class="muted" style="font-size:13px;">原始中心化余弦 <strong>${Number(data.rawCosine).toFixed(4)}</strong></span>
+        </div>
+        <p style="margin:8px 0 0;font-size:14px;color:var(--ink-2);">${esc(exp.summary || data.tier?.description || "")}</p>
+        <div class="sim-meta-chips">
+          <span class="tag-pill orange">超过 ${Number(data.percentile).toFixed(1)}% 随机用户对</span>
+          <span class="tag-pill green">置信度 ${Math.round((data.confidence || 0) * 100)}%</span>
+          <span class="tag-pill blue">${esc(pairLabels[data.pairInputMode] || data.pairInputMode)}</span>
+          <span class="tag-pill">直接系列重合 ${exp.directOverlap?.sharedSeriesCount || 0} 个 (Jaccard ${((exp.directOverlap?.seriesJaccard || 0) * 100).toFixed(1)}%)</span>
+          <span class="tag-pill">CPU 耗时 ${data.latencyMs} ms</span>
+        </div>
+      </div>
+    </div>
+    <div class="sim-feedback-bar">
+      <span><strong>人工评测：</strong>你觉得这个相似度判断准确吗？（匿名计入评测统计）</span>
+      ${renderSimFeedbackGroup(data.similarityFeedbackToken)}
+    </div>`;
+
+  // 7-mode channel comparison bars
+  const ch = data.channels || {};
+  const rowsHtml = Object.entries(USER_SIM_MODE_META)
+    .map(([mid, meta]) => {
+      const item = ch[mid];
+      if (!item) return "";
+      const pct = Math.max(0, Math.min(100, Number(item.calibratedScore || 0)));
+      const fillCls = mid === "legacy576" ? "muted-bar" : mid === "semantic" ? "blue-bar" : "";
+      return `
+        <div class="rep-bar-row ${mid === data.mode ? "is-active" : ""}">
+          <div>${esc(meta.name)} ${mid === data.mode ? "★" : ""}</div>
+          <div class="rep-bar-track"><div class="rep-bar-fill ${fillCls}" style="width:${pct}%"></div></div>
+          <div style="text-align:right;"><strong>${pct.toFixed(1)}%</strong> <span class="muted">(cos ${Number(item.rawCosine).toFixed(3)})</span></div>
+        </div>`;
+    })
+    .join("");
+  const extraBits = [];
+  if (ch.semanticMultiClusterCosine !== undefined) extraBits.push(`多兴趣簇对齐 cos = ${ch.semanticMultiClusterCosine}`);
+  if (ch.recentSemanticCosine !== undefined) extraBits.push(`近期品味对齐 cos = ${ch.recentSemanticCosine}`);
+  if (ch.semanticRawCosine !== undefined) extraBits.push(`未中心化原始语义 cos = ${ch.semanticRawCosine}（可见各向异性偏移）`);
+  $("usim-channels-bars").innerHTML =
+    rowsHtml +
+    (extraBits.length ? `<div class="muted" style="font-size:12px;margin-top:6px;">辅助观测：${esc(extraBits.join(" · "))}</div>` : "");
+
+  // Dual profile summary
+  $("usim-profile-a").innerHTML = renderUsimProfileCol("用户 A", "", data.userA || {});
+  $("usim-profile-b").innerHTML = renderUsimProfileCol("用户 B", "b", data.userB || {});
+
+  // Explanation sections
+  const sharedFavs = exp.sharedFavorites || [];
+  const bridges = exp.crossAnimeBridges || [];
+  const clashes = exp.divergences?.ratingClashes || [];
+  const uniqA = exp.divergences?.uniqueToA || [];
+  const uniqB = exp.divergences?.uniqueToB || [];
+  const ra = exp.ratingAgreement;
+
+  $("usim-explanation-body").innerHTML = `
+    ${(exp.highlights || []).length ? `<ul class="clean-list" style="margin-bottom:14px;">${exp.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}
+    ${
+      sharedFavs.length
+        ? `<h4 style="margin:12px 0 8px;">共同偏好作品（按小众稀有度 × 双方偏好排序）</h4>
+           <div class="shared-fav-grid">
+             ${sharedFavs
+               .map(
+                 (f) => `<div class="shared-fav-item">
+                   <div style="display:flex;justify-content:space-between;gap:6px;font-weight:700;">
+                     <a href="${esc(f.bgmUrl)}" target="_blank" rel="noopener">《${esc(f.title)}》</a>
+                     ${f.isNiche ? `<span class="tag-pill green">小众共鸣</span>` : `<span class="tag-pill">★ ${f.score}</span>`}
+                   </div>
+                   <div class="muted" style="margin-top:4px;">A: ${esc(f.statusA)}${f.ratingA ? ` ${f.ratingA}★` : ""} · B: ${esc(f.statusB)}${f.ratingB ? ` ${f.ratingB}★` : ""}</div>
+                 </div>`
+               )
+               .join("")}
+           </div>`
+        : `<p class="muted" style="font-size:13px;">双方暂无直接重合作品，下方跨作品桥梁展示了潜在兴趣如何连接。</p>`
+    }
+    ${
+      bridges.length
+        ? `<h4 style="margin:16px 0 8px;">跨作品潜在共鸣桥梁（零直接重合时的语义 + 协同连接）</h4>
+           <div class="bridge-list">
+             ${bridges
+               .map(
+                 (b) => `<div class="bridge-row">
+                   <div><strong>A《${esc(b.subjectA.title)}》</strong>${b.subjectA.rating ? ` (${b.subjectA.rating}★)` : ""} ↔ <strong>B《${esc(b.subjectB.title)}》</strong>${b.subjectB.rating ? ` (${b.subjectB.rating}★)` : ""}</div>
+                   <div class="muted">综合 ${Math.round(b.combinedSim * 100)}%（协同 ${Math.round(b.cfSim * 100)}% / 语义 ${Math.round(b.semanticSim * 100)}%）${b.sharedTags?.length ? ` · ${esc(b.sharedTags.join("/"))}` : ""}</div>
+                 </div>`
+               )
+               .join("")}
+           </div>`
+        : ""
+    }
+    <div class="two-col-info" style="margin-top:16px;">
+      <div>
+        <h4 style="margin:0 0 6px;">共同标签、主创与评分一致性</h4>
+        <div class="card-badges" style="margin-bottom:8px;">
+          ${(exp.sharedTags || []).map((t) => `<span class="tag-pill orange">${esc(t)}</span>`).join("") || `<span class="muted" style="font-size:12px;">暂无显著共同高频标签</span>`}
+          ${(exp.sharedCreators || []).map((c) => `<span class="tag-pill blue">${esc(c)}</span>`).join("")}
+        </div>
+        ${
+          ra
+            ? `<p class="muted" style="font-size:13px;margin:4px 0;">共同评分 ${ra.sharedRatedCount} 部作品 · 平均分差 MAE = <strong>${ra.mae}</strong>${ra.pearson !== null ? ` · Pearson r = <strong>${ra.pearson}</strong>` : ""}</p>`
+            : `<p class="muted" style="font-size:12.5px;margin:4px 0;">至少一方为稀疏画像或共同评分不足 2 部，跳过评分相关性。</p>`
+        }
+      </div>
+      <div>
+        <h4 style="margin:0 0 6px;">口味分歧与各自代表作</h4>
+        ${
+          clashes.length
+            ? `<div style="font-size:12.5px;margin-bottom:6px;">评价分歧：${clashes
+                .map((c) => `《${esc(c.title)}》(A:${c.ratingA || c.statusA} vs B:${c.ratingB || c.statusB})`)
+                .join(" · ")}</div>`
+            : ""
+        }
+        <div class="muted" style="font-size:12.5px;">A 独特代表：${uniqA.map((x) => `《${esc(x.title)}》`).join("、") || "—"}</div>
+        <div class="muted" style="font-size:12.5px;margin-top:3px;">B 独特代表：${uniqB.map((x) => `《${esc(x.title)}》`).join("、") || "—"}</div>
+      </div>
+    </div>`;
+
+  $("usim-result-stage").classList.remove("hidden");
+  bindUsimFeedback($("usim-result-stage"));
+}
+
+async function runUserCompare() {
+  showUsimError("");
+  let userA, userB;
+  try {
+    userA = readUsimSide("a");
+    userB = readUsimSide("b");
+  } catch (err) {
+    showUsimError(err.message);
+    return;
+  }
+  $("usim-loading").classList.remove("hidden");
+  $("btn-run-usim-compare").disabled = true;
+  try {
+    const data = await apiJson("/users/compare", {
+      method: "POST",
+      body: JSON.stringify({ userA, userB, mode: state.usimMode, includeExplanation: true, feedbackSource: "web" }),
+    });
+    state.usimLastCompare = data;
+    renderUserCompareResult(data);
+  } catch (err) {
+    showUsimError(err.message);
+  } finally {
+    $("usim-loading").classList.add("hidden");
+    $("btn-run-usim-compare").disabled = false;
+  }
+}
+
+async function runUserPeerSearch() {
+  showUsimError("");
+  let queryUser;
+  const candidates = [];
+  const excludeIds = [];
+  try {
+    queryUser = readUsimSide("a");
+    if (queryUser.presetId) excludeIds.push(`preset:${queryUser.presetId}`);
+    try {
+      const sideB = readUsimSide("b");
+      if (!sideB.presetId) candidates.push({ id: "user_b", displayName: sideB.displayName || "用户 B", ...sideB });
+    } catch {
+      // Optional user B ignored when searching presets
+    }
+  } catch (err) {
+    showUsimError(err.message);
+    return;
+  }
+
+  $("usim-loading").classList.remove("hidden");
+  $("btn-run-usim-peers").disabled = true;
+  try {
+    const data = await apiJson("/users/similar", {
+      method: "POST",
+      body: JSON.stringify({
+        queryUser,
+        candidates,
+        includePresets: true,
+        excludeIds,
+        mode: state.usimMode,
+        topK: 10,
+        includeExplanations: true,
+        feedbackSource: "web",
+      }),
+    });
+    $("usim-peers-sub").textContent = `模式：${USER_SIM_MODE_META[state.usimMode]?.name || state.usimMode} · 候选池 ${data.meta.poolSize} 个画像 · 纯 CPU 耗时 ${data.meta.latencyMs} ms`;
+    $("usim-peers-list").innerHTML = (data.items || [])
+      .map(
+        (it, idx) => `
+        <div class="peer-rank-card">
+          <div class="peer-rank-head">
+            <div>
+              <strong>#${idx + 1} ${esc(it.displayName)}</strong>
+              <span class="tag-pill orange" style="margin-left:6px;">${Number(it.score).toFixed(1)}% · ${esc(it.tier?.label || "")}</span>
+              <span class="muted" style="font-size:12px;margin-left:6px;">cos ${Number(it.rawCosine).toFixed(3)} · 超过 ${Number(it.percentile).toFixed(1)}% 随机对</span>
+            </div>
+            ${renderSimFeedbackGroup(it.similarityFeedbackToken)}
+          </div>
+          <div class="muted" style="font-size:12.5px;">${esc(it.explanation?.summary || "")}</div>
+        </div>`
+      )
+      .join("");
+    $("usim-peers-stage").classList.remove("hidden");
+    bindUsimFeedback($("usim-peers-stage"));
+  } catch (err) {
+    showUsimError(err.message);
+  } finally {
+    $("usim-loading").classList.add("hidden");
+    $("btn-run-usim-peers").disabled = false;
+  }
+}
+
+function initUserSimLab() {
+  renderUsimModePills();
+  populateUserSimPresets();
+  ["a", "b"].forEach((side) => {
+    const tabs = document.querySelector(`[data-usim-src-tabs="${side}"]`);
+    if (!tabs) return;
+    tabs.querySelectorAll(".source-tab").forEach((btn) => {
+      btn.addEventListener("click", () => setUsimSource(side, btn.dataset.src));
+    });
+  });
+  $("btn-run-usim-compare").addEventListener("click", runUserCompare);
+  $("btn-run-usim-peers").addEventListener("click", runUserPeerSearch);
+
+  const demos = {
+    scifi_arthouse: () => {
+      setUsimSource("a", "preset"); $("usim-a-preset").value = "scifi_thriller";
+      setUsimSource("b", "preset"); $("usim-b-preset").value = "arthouse_niche";
+    },
+    sol_romance: () => {
+      setUsimSource("a", "preset"); $("usim-a-preset").value = "slice_of_life";
+      setUsimSource("b", "preset"); $("usim-b-preset").value = "romance_drama";
+    },
+    rich_vs_sparse: () => {
+      setUsimSource("a", "preset"); $("usim-a-preset").value = "scifi_thriller";
+      setUsimSource("b", "sparse"); $("usim-b-sparse").value = "93044, 4019, 340, 1948, 842, 292, 9717";
+    },
+    recent_shonen: () => {
+      setUsimSource("a", "preset"); $("usim-a-preset").value = "recent_seasonal";
+      setUsimSource("b", "preset"); $("usim-b-preset").value = "shonen_adventure";
+    },
+  };
+  document.querySelectorAll("[data-usim-demo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      demos[btn.dataset.usimDemo]?.();
+      runUserCompare();
+    });
+  });
+}
+
 function switchTab(tabId) {
-  if (tabId === "blind") loadScoreboard();
+  if (tabId === "blind" || tabId === "usersim") loadScoreboard();
   state.activeTab = tabId;
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tabId}`));
@@ -682,6 +1142,7 @@ function init() {
   renderBenchmarkTables();
   renderAlgoPills();
   initSimilarSearch();
+  initUserSimLab();
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));

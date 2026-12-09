@@ -12,8 +12,10 @@ from contextlib import closing
 from pathlib import Path
 
 from ..pack import SUPPORTED_ALGORITHMS
+from ..user_similarity import USER_SIM_MODES
 
 CARD_VOTES = ("very_accurate", "interested", "neutral", "not_interested")
+SIMILARITY_VOTES = ("very_accurate", "accurate", "overestimated", "underestimated", "inaccurate")
 SOURCES = ("client", "web")
 CARD_ALGORITHMS = (*SUPPORTED_ALGORITHMS, "similar_hybrid", "similar_cf", "similar_semantic")
 TOKEN_MAX_AGE_SECONDS = 7 * 86400
@@ -47,6 +49,20 @@ class FeedbackStore:
                     winner TEXT NOT NULL,
                     created_at INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS similarity_feedback_v1 (
+                    assessment_id TEXT PRIMARY KEY NOT NULL,
+                    model_version TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    pair_input_mode TEXT NOT NULL,
+                    score_bucket TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    vote TEXT NOT NULL,
+                    generated_at INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS similarity_feedback_v1_research
+                    ON similarity_feedback_v1(updated_at, model_version, mode, source);
                 CREATE TABLE IF NOT EXISTS feedback_metadata (
                     name TEXT PRIMARY KEY NOT NULL,
                     value BLOB NOT NULL
@@ -109,6 +125,44 @@ class FeedbackStore:
                 (model_version, algo_a, algo_b, winner, int(time.time())),
             )
 
+    def issue_similarity(
+        self,
+        model_version: str,
+        mode: str,
+        pair_input_mode: str,
+        score_100: float,
+        source: str,
+    ) -> str:
+        bucket = (
+            "85_100" if score_100 >= 85 else
+            "68_84" if score_100 >= 68 else
+            "45_67" if score_100 >= 45 else
+            "22_44" if score_100 >= 22 else "0_21"
+        )
+        claim = ["sim1", secrets.token_hex(16), model_version, mode, pair_input_mode, bucket, source, int(time.time())]
+        encoded = base64.urlsafe_b64encode(json.dumps(claim, separators=(",", ":")).encode("utf-8")).rstrip(b"=")
+        signature = hmac.digest(self._key, encoded, "sha256").hex()
+        return f"{encoded.decode('ascii')}.{signature}"
+
+    def verify_similarity(self, token: object) -> tuple | None:
+        claim = self.verify(token)
+        if claim is None or len(claim) != 8 or claim[0] != "sim1":
+            return None
+        if claim[3] not in USER_SIM_MODES or claim[6] not in SOURCES:
+            return None
+        return claim
+
+    def record_similarity_vote(self, claim: tuple, vote: str) -> str:
+        _, assessment, model, mode, pair_mode, bucket, source, generated = claim
+        now = int(time.time())
+        with closing(self._connect()) as db, db:
+            db.execute("""
+                INSERT INTO similarity_feedback_v1 VALUES (?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(assessment_id) DO UPDATE SET vote=excluded.vote, updated_at=excluded.updated_at
+                WHERE similarity_feedback_v1.vote <> excluded.vote
+            """, (assessment, model, mode, pair_mode, bucket, source, vote, generated, now, now))
+        return vote
+
     def stats(self) -> dict:
         with closing(self._connect()) as db:
             card_rows = db.execute("""
@@ -118,6 +172,11 @@ class FeedbackStore:
             """).fetchall()
             blind_rows = db.execute("""
                 SELECT algo_a, algo_b, winner, COUNT(*) FROM blind_votes GROUP BY algo_a, algo_b, winner
+            """).fetchall()
+            sim_rows = db.execute("""
+                SELECT model_version, mode, pair_input_mode, source, vote, COUNT(*)
+                FROM similarity_feedback_v1 GROUP BY model_version, mode, pair_input_mode, source, vote
+                ORDER BY model_version, mode, pair_input_mode, source, vote
             """).fetchall()
 
         card = {scope: {a: dict.fromkeys(CARD_VOTES, 0) for a in CARD_ALGORITHMS}
@@ -135,6 +194,19 @@ class FeedbackStore:
                 win, lose = (a, b) if winner == "a" else (b, a)
                 blind[win]["wins"] += count
                 blind[lose]["losses"] += count
+
+        sim_by_source = {scope: {m: dict.fromkeys(SIMILARITY_VOTES, 0) for m in USER_SIM_MODES}
+                         for scope in ("all", *SOURCES)}
+        sim_by_pair_mode: dict[str, dict[str, int]] = {}
+        for _, mode, pair_mode, source, vote, count in sim_rows:
+            if mode in sim_by_source["all"] and vote in SIMILARITY_VOTES:
+                sim_by_source["all"][mode][vote] += count
+                if source in sim_by_source:
+                    sim_by_source[source][mode][vote] += count
+            bucket = sim_by_pair_mode.setdefault(pair_mode, dict.fromkeys(SIMILARITY_VOTES, 0))
+            if vote in bucket:
+                bucket[vote] += count
+
         return {
             "cardBySource": card,
             "cardByModel": [
@@ -142,6 +214,13 @@ class FeedbackStore:
                 for model, algo, source, vote, count in card_rows
             ],
             "blindByAlgorithm": blind,
+            "similarityBySource": sim_by_source,
+            "similarityByPairMode": sim_by_pair_mode,
+            "similarityByModel": [
+                {"modelVersion": model, "mode": mode, "pairInputMode": pair_mode, "source": source, "vote": vote, "count": count}
+                for model, mode, pair_mode, source, vote, count in sim_rows
+            ],
             "totalCardVotes": sum(row[-1] for row in card_rows),
             "totalBlindVotes": sum(row[-1] for row in blind_rows),
+            "totalSimilarityVotes": sum(row[-1] for row in sim_rows),
         }

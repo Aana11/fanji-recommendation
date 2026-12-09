@@ -40,9 +40,20 @@ import numpy as np
 from ..catalog import Catalog, SubjectMeta
 from ..constants import DEFAULT_USER_AGENT, STATUS_LABELS
 from ..pack import Core30ServingEngine, SUPPORTED_ALGORITHMS
-from .feedback import CARD_VOTES, SOURCES, FeedbackStore
+from ..user_similarity import (
+    MAX_SIMILARITY_HISTORY,
+    USER_SIM_ALGO_VERSION,
+    USER_SIM_MODE_CATALOG,
+    USER_SIM_MODES,
+    UserProfileIndex,
+    UserSimilarityEngine,
+    UserTasteProfile,
+)
+from .feedback import CARD_VOTES, SIMILARITY_VOTES, SOURCES, FeedbackStore
 
 MAX_BODY_BYTES = 65536
+MAX_USER_SIM_BODY_BYTES = 262144
+MAX_SIMILAR_CANDIDATES = 64
 MAX_CONCURRENT_INFERENCE = 4
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 ALLOWED_ORIGINS = (
@@ -171,6 +182,40 @@ SAMPLE_PERSONAS = [
             {"subjectId": 311, "status": 2, "rating": 9},      # Millennium Actress
         ],
     },
+    {
+        "id": "romance_drama",
+        "label": "恋爱群像 / 细腻情感向",
+        "description": "偏好龙与虎、CLANNAD、四月是你的谎言、辉夜大小姐与败犬女主太多了",
+        "collections": [
+            {"subjectId": 909, "status": 2, "rating": 9},      # Toradora!
+            {"subjectId": 876, "status": 2, "rating": 10},     # CLANNAD AFTER STORY
+            {"subjectId": 100444, "status": 2, "rating": 9},   # Your Lie in April
+            {"subjectId": 248175, "status": 2, "rating": 9},   # Kaguya-sama
+            {"subjectId": 464376, "status": 2, "rating": 9},   # Makeine
+            {"subjectId": 10440, "status": 2, "rating": 8},    # Anohana
+            {"subjectId": 183878, "status": 2, "rating": 9},   # Violet Evergarden
+            {"subjectId": 29648, "status": 2, "rating": 9},    # Chuunibyou
+            {"subjectId": 54433, "status": 2, "rating": 9},    # Oregairu
+            {"subjectId": 357961, "status": 2, "rating": 9},   # Skip and Loafer
+        ],
+    },
+    {
+        "id": "shonen_adventure",
+        "label": "热血冒险 / 奇幻战斗向",
+        "description": "偏好钢之炼金术师 FA、进击的巨人、猎人、天元突破与迷宫饭",
+        "collections": [
+            {"subjectId": 1428, "status": 2, "rating": 10},    # FMA Brotherhood
+            {"subjectId": 55770, "status": 2, "rating": 10},   # Attack on Titan
+            {"subjectId": 21032, "status": 2, "rating": 10},   # Hunter x Hunter 2011
+            {"subjectId": 770, "status": 2, "rating": 10},     # Tengen Toppa Gurren Lagann
+            {"subjectId": 395378, "status": 2, "rating": 9},   # Dungeon Meshi
+            {"subjectId": 158316, "status": 2, "rating": 9},   # Mob Psycho 100
+            {"subjectId": 240386, "status": 2, "rating": 9},   # Vinland Saga
+            {"subjectId": 400602, "status": 2, "rating": 9},   # Frieren
+            {"subjectId": 467461, "status": 2, "rating": 8},   # Dandadan
+            {"subjectId": 2782, "status": 2, "rating": 9},     # Naruto Shippuden
+        ],
+    },
 ]
 
 
@@ -279,6 +324,7 @@ class EngineRuntime:
 
         self._lock = threading.RLock()
         self._engine: Optional[Core30ServingEngine] = None
+        self._user_sim: Optional[UserSimilarityEngine] = None
         self._loaded_catalog_ver: int = 0
         self._loaded_pack_real: str = ""
         self._last_reload_utc: str = ""
@@ -334,9 +380,11 @@ class EngineRuntime:
                 verify_sha=True,
                 allow_async_catalog=True,
             )
+            new_user_sim = UserSimilarityEngine(new_engine)
 
             with self._lock:
                 self._engine = new_engine
+                self._user_sim = new_user_sim
                 self._loaded_catalog_ver = new_catalog.vector_version
                 self._loaded_pack_real = pack_real
                 self._last_reload_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -361,6 +409,11 @@ class EngineRuntime:
         with self._lock:
             assert self._engine is not None
             return self._engine
+
+    def user_sim_engine(self) -> UserSimilarityEngine:
+        with self._lock:
+            assert self._user_sim is not None
+            return self._user_sim
 
     def bump_requests(self) -> None:
         with self._lock:
@@ -528,6 +581,14 @@ class EngineRuntime:
                 "nonNsfwAnime": int(cat.non_nsfw_mask.sum()),
             },
             "asyncCompatibility": eng.compatibility_report,
+            "userSimilarity": {
+                "profileAlgoVersion": USER_SIM_ALGO_VERSION,
+                "calibrationVersion": self.user_sim_engine().calibration_version,
+                "calibrationSource": self.user_sim_engine().calibration_source,
+                "initTimeMs": self.user_sim_engine().init_time_ms,
+                "maxHistoryItems": MAX_SIMILARITY_HISTORY,
+                "supportedModes": list(USER_SIM_MODES),
+            },
             "installedModels": self.installed_versions(),
             "collector": self.get_collector_status(),
             "feedbackStats": self.feedback.stats(),
@@ -667,14 +728,15 @@ def make_http_handler(runtime: EngineRuntime):
         def _client_key(self) -> str:
             return self.headers.get("X-Real-IP") or self.client_address[0]
 
-        def _read_json_body(self) -> Optional[dict]:
+        def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> Optional[dict]:
             cl = self.headers.get("Content-Length")
             if not cl or not cl.isdigit():
                 self._send_json(400, {"error": "INVALID_BODY", "message": "缺少有效的 JSON 请求体"})
                 return None
             length = int(cl)
-            if length <= 0 or length > MAX_BODY_BYTES:
-                self._send_json(413, {"error": "BODY_TOO_LARGE", "message": "请求体超过 64 KiB 限制"})
+            if length <= 0 or length > max_bytes:
+                limit_kb = max_bytes // 1024
+                self._send_json(413, {"error": "BODY_TOO_LARGE", "message": f"请求体超过 {limit_kb} KiB 限制"})
                 return None
             raw = self.rfile.read(length)
             try:
@@ -685,6 +747,80 @@ def make_http_handler(runtime: EngineRuntime):
             except Exception:
                 self._send_json(400, {"error": "INVALID_JSON", "message": "JSON 解析失败"})
                 return None
+
+        def _resolve_user_taste_profile(
+            self,
+            spec: dict,
+            sim_eng: UserSimilarityEngine,
+            label_default: str = "用户",
+        ) -> Tuple[Optional[dict], Optional[Tuple[UserTasteProfile, dict]]]:
+            """Resolve any user source (prebuilt profile / preset / Bangumi username / subjectIds / collections)."""
+            if not isinstance(spec, dict):
+                return {"status": 400, "error": "INVALID_USER_SPEC", "message": "用户信息格式不合法"}, None
+
+            # 1. Prebuilt serialized profile
+            raw_prof = spec.get("profile")
+            if isinstance(raw_prof, dict):
+                try:
+                    prof = UserTasteProfile.from_dict(raw_prof)
+                except Exception as exc:
+                    return {"status": 400, "error": "INVALID_PROFILE", "message": f"画像格式无效: {exc}"}, None
+                if prof.matched_count <= 0:
+                    return {"status": 422, "error": "EMPTY_COLLECTION", "message": "画像中不含有效动画收藏"}, None
+                return None, (prof, {
+                    "source": "prebuilt_profile",
+                    "displayName": str(spec.get("displayName") or label_default),
+                })
+
+            preset_id = str(spec.get("presetId") or "").strip()
+            username = str(spec.get("username") or "").strip()
+            subject_ids = spec.get("subjectIds")
+            collections = spec.get("collections")
+            now_ts = time.time()
+
+            if preset_id:
+                preset = next((p for p in SAMPLE_PERSONAS if p["id"] == preset_id), None)
+                if preset is None:
+                    return {"status": 400, "error": "INVALID_PRESET", "message": "无效的示例画像 ID"}, None
+                prof = sim_eng.build_profile(collections=preset["collections"], now_ts=now_ts)
+                source_meta = {"source": "preset", "presetId": preset_id, "displayName": str(spec.get("displayName") or preset["label"])}
+            elif username:
+                if not USERNAME_RE.fullmatch(username):
+                    return {"status": 400, "error": "INVALID_USERNAME", "message": "Bangumi 用户名或数字 ID 仅支持字母、数字与下划线（最长 64 字符）"}, None
+                code, res = runtime.fetch_user_collections_via_proxy(username)
+                if code != 200:
+                    return {"status": code, **res}, None
+                if res.get("truncated"):
+                    return {"status": 502, "error": "INCOMPLETE_PUBLIC_COLLECTION",
+                            "message": "暂未读取完整公开收藏，请稍后重试"}, None
+                cols = res.get("collections") or []
+                uprof = res.get("profile") or {}
+                prof = sim_eng.build_profile(collections=cols, now_ts=now_ts)
+                source_meta = {
+                    "source": "bangumi_public_v0",
+                    "displayName": str(spec.get("displayName") or uprof.get("nickname") or username),
+                    "totalAnimeOnBangumi": res.get("totalAnime", len(cols)),
+                    "fetchedCount": res.get("fetchedCount", len(cols)),
+                    "truncated": bool(res.get("truncated", False)),
+                }
+            elif isinstance(subject_ids, list):
+                prof = sim_eng.build_profile(subject_ids=subject_ids, now_ts=now_ts)
+                source_meta = {
+                    "source": "sparse_subject_ids",
+                    "displayName": str(spec.get("displayName") or f"{label_default}（稀疏 ID）"),
+                }
+            elif isinstance(collections, list):
+                prof = sim_eng.build_profile(collections=collections, now_ts=now_ts)
+                source_meta = {
+                    "source": "direct_collections",
+                    "displayName": str(spec.get("displayName") or f"{label_default}（自定义收藏）"),
+                }
+            else:
+                return {"status": 400, "error": "MISSING_INPUT", "message": "请提供 username、presetId、subjectIds、collections 或已构建的 profile"}, None
+
+            if prof.matched_count <= 0:
+                return {"status": 422, "error": "EMPTY_COLLECTION", "message": "未匹配到可用的非 NSFW 动画记录"}, None
+            return None, (prof, source_meta)
 
         def _resolve_input_history(self, body: dict, eng: Core30ServingEngine) -> Tuple[Optional[dict], Optional[Tuple[List, List, dict, dict, np.ndarray]]]:
             username = str(body.get("username") or "").strip()
@@ -778,10 +914,27 @@ def make_http_handler(runtime: EngineRuntime):
 
             if path in ("/recommend/v3/models", "/models"):
                 eng = runtime.engine()
+                sim_eng = runtime.user_sim_engine()
                 self._send_json(200, {
                     "activeModelVersion": eng.manifest.get("model_version", ""),
                     "algorithms": ALGORITHM_CATALOG,
+                    "userSimilarityModes": USER_SIM_MODE_CATALOG,
+                    "userSimilarityVersion": {
+                        "profileAlgoVersion": USER_SIM_ALGO_VERSION,
+                        "calibrationVersion": sim_eng.calibration_version,
+                    },
                     "installedModels": runtime.installed_versions(),
+                }, cache_control="public, max-age=30")
+                return
+
+            if path in ("/recommend/v3/users/modes", "/users/modes"):
+                sim_eng = runtime.user_sim_engine()
+                self._send_json(200, {
+                    "modelVersion": sim_eng.model_version,
+                    "catalogVectorVersion": sim_eng.catalog_vector_version,
+                    "profileAlgoVersion": USER_SIM_ALGO_VERSION,
+                    "calibrationVersion": sim_eng.calibration_version,
+                    "modes": USER_SIM_MODE_CATALOG,
                 }, cache_control="public, max-age=30")
                 return
 
@@ -917,8 +1070,220 @@ def make_http_handler(runtime: EngineRuntime):
                         return
                     self._send_json(200, {"votes": runtime.feedback.card_status(tokens)})
                     return
+                if kind == "similarity_vote":
+                    vote = body.get("vote")
+                    claim = runtime.feedback.verify_similarity(body.get("similarityFeedbackToken"))
+                    if claim is None or vote not in SIMILARITY_VOTES:
+                        self._send_json(400, {"error": "INVALID_SIMILARITY_FEEDBACK_FIELDS"})
+                        return
+                    recorded = runtime.feedback.record_similarity_vote(claim, vote)
+                    self._send_json(200, {"vote": recorded, "stats": runtime.feedback.stats()})
+                    return
                 self._send_json(400, {"error": "INVALID_FEEDBACK_KIND"})
                 return
+
+            user_sim_paths = (
+                "/recommend/v3/users/profile", "/users/profile",
+                "/recommend/v3/users/profile/update", "/users/profile/update",
+                "/recommend/v3/users/compare", "/users/compare",
+                "/recommend/v3/users/similar", "/users/similar",
+            )
+            if path in user_sim_paths:
+                ok, retry = infer_limiter.allow(self._client_key())
+                if not ok:
+                    self._send_json(429, {"error": "RATE_LIMITED", "message": "请求过于频繁，请稍后再试", "retryAfterSec": retry}, extra_headers={"Retry-After": str(retry)})
+                    return
+                body = self._read_json_body(max_bytes=MAX_USER_SIM_BODY_BYTES)
+                if body is None:
+                    return
+                if not infer_sem.acquire(blocking=False):
+                    self._send_json(503, {"error": "INFERENCE_BUSY", "message": "推理槽位已满，请稍后重试"})
+                    return
+                try:
+                    sim_eng = runtime.user_sim_engine()
+                    if path in ("/recommend/v3/users/profile", "/users/profile"):
+                        t0 = time.perf_counter()
+                        err, resolved = self._resolve_user_taste_profile(body, sim_eng, label_default="当前用户")
+                        if err is not None:
+                            code = int(err.pop("status", 400))
+                            self._send_json(code, err)
+                            return
+                        assert resolved is not None
+                        prof, src_meta = resolved
+                        include_vectors = bool(body.get("includeVectors", True))
+                        include_inc = bool(body.get("includeIncrementalState", True))
+                        compact_fp16 = bool(body.get("compactFp16", True))
+                        runtime.bump_requests()
+                        self._send_json(200, {
+                            "source": src_meta,
+                            "profile": prof.to_dict(
+                                include_vectors=include_vectors,
+                                include_incremental_state=include_inc,
+                                compact_fp16=compact_fp16,
+                            ),
+                            "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
+                        })
+                        return
+
+                    if path in ("/recommend/v3/users/profile/update", "/users/profile/update"):
+                        raw_prof = body.get("profile")
+                        if not isinstance(raw_prof, dict):
+                            self._send_json(400, {"error": "MISSING_PROFILE", "message": "请提供待更新的 profile 对象"})
+                            return
+                        try:
+                            prof = UserTasteProfile.from_dict(raw_prof)
+                            updated, delta_meta = sim_eng.update_profile(
+                                prof,
+                                upsert=body.get("upsert") if isinstance(body.get("upsert"), list) else None,
+                                upsert_subject_ids=body.get("upsertSubjectIds") if isinstance(body.get("upsertSubjectIds"), list) else None,
+                                remove_subject_ids=body.get("removeSubjectIds") if isinstance(body.get("removeSubjectIds"), list) else None,
+                                now_ts=time.time(),
+                            )
+                        except ValueError as exc:
+                            self._send_json(400, {"error": "INVALID_PROFILE_UPDATE", "message": str(exc)})
+                            return
+                        include_vectors = bool(body.get("includeVectors", True))
+                        include_inc = bool(body.get("includeIncrementalState", True))
+                        compact_fp16 = bool(body.get("compactFp16", True))
+                        runtime.bump_requests()
+                        self._send_json(200, {
+                            "profile": updated.to_dict(
+                                include_vectors=include_vectors,
+                                include_incremental_state=include_inc,
+                                compact_fp16=compact_fp16,
+                            ),
+                            "update": delta_meta,
+                        })
+                        return
+
+                    if path in ("/recommend/v3/users/compare", "/users/compare"):
+                        mode = str(body.get("mode") or "hybrid").lower().strip()
+                        if mode not in USER_SIM_MODES:
+                            self._send_json(400, {"error": "INVALID_SIMILARITY_MODE", "supported": list(USER_SIM_MODES)})
+                            return
+                        spec_a = body.get("userA")
+                        spec_b = body.get("userB")
+                        err_a, res_a = self._resolve_user_taste_profile(spec_a, sim_eng, label_default="用户 A")
+                        if err_a is not None:
+                            code = int(err_a.pop("status", 400))
+                            self._send_json(code, {"side": "userA", **err_a})
+                            return
+                        err_b, res_b = self._resolve_user_taste_profile(spec_b, sim_eng, label_default="用户 B")
+                        if err_b is not None:
+                            code = int(err_b.pop("status", 400))
+                            self._send_json(code, {"side": "userB", **err_b})
+                            return
+                        assert res_a is not None and res_b is not None
+                        prof_a, meta_a = res_a
+                        prof_b, meta_b = res_b
+                        include_exp = bool(body.get("includeExplanation", True))
+                        cmp_out = sim_eng.compare_profiles(
+                            prof_a,
+                            prof_b,
+                            mode=mode,
+                            include_explanation=include_exp,
+                            cover_lookup=runtime.cover_lookup,
+                        )
+                        fb_source = str(body.get("feedbackSource") or "client")
+                        if fb_source not in SOURCES:
+                            fb_source = "client"
+                        cmp_out["similarityFeedbackToken"] = runtime.feedback.issue_similarity(
+                            sim_eng.model_version,
+                            mode,
+                            cmp_out["pairInputMode"],
+                            float(cmp_out["score"]),
+                            fb_source,
+                        )
+                        cmp_out["userA"] = {**meta_a, **prof_a.summary_dict()}
+                        cmp_out["userB"] = {**meta_b, **prof_b.summary_dict()}
+                        runtime.bump_requests()
+                        self._send_json(200, cmp_out)
+                        return
+
+                    if path in ("/recommend/v3/users/similar", "/users/similar"):
+                        mode = str(body.get("mode") or "hybrid").lower().strip()
+                        if mode not in USER_SIM_MODES:
+                            self._send_json(400, {"error": "INVALID_SIMILARITY_MODE", "supported": list(USER_SIM_MODES)})
+                            return
+                        req_k = body.get("topK", 10)
+                        if type(req_k) is not int:
+                            self._send_json(400, {"error": "INVALID_TOP_K"})
+                            return
+                        top_k = max(1, min(30, req_k))
+
+                        q_spec = body.get("queryUser")
+                        err_q, res_q = self._resolve_user_taste_profile(q_spec, sim_eng, label_default="查询用户")
+                        if err_q is not None:
+                            code = int(err_q.pop("status", 400))
+                            self._send_json(code, {"side": "queryUser", **err_q})
+                            return
+                        assert res_q is not None
+                        q_prof, q_meta = res_q
+
+                        index = UserProfileIndex(sim_eng)
+                        skipped_cands = 0
+                        raw_cands = body.get("candidates")
+                        if isinstance(raw_cands, list):
+                            for ci, c_spec in enumerate(raw_cands[:MAX_SIMILAR_CANDIDATES]):
+                                if not isinstance(c_spec, dict):
+                                    skipped_cands += 1
+                                    continue
+                                cid = str(c_spec.get("id") or c_spec.get("candidateId") or c_spec.get("username") or c_spec.get("presetId") or f"cand_{ci}")
+                                err_c, res_c = self._resolve_user_taste_profile(c_spec, sim_eng, label_default=cid)
+                                if err_c is not None or res_c is None:
+                                    skipped_cands += 1
+                                    continue
+                                c_prof, c_meta = res_c
+                                index.upsert(cid, c_prof, display_name=str(c_spec.get("displayName") or c_meta.get("displayName") or cid))
+
+                        if body.get("includePresets") is True:
+                            for p in SAMPLE_PERSONAS:
+                                pid = f"preset:{p['id']}"
+                                if pid not in index._profiles:
+                                    p_prof = sim_eng.build_profile(collections=p["collections"], now_ts=time.time())
+                                    index.upsert(pid, p_prof, display_name=p["label"])
+
+                        if index.size() == 0:
+                            self._send_json(422, {"error": "EMPTY_CANDIDATES", "message": "没有可用的候选用户画像（请提供 candidates 或设置 includePresets=true）"})
+                            return
+
+                        excl_raw = body.get("excludeIds")
+                        excl_ids = {str(x) for x in excl_raw} if isinstance(excl_raw, list) else set()
+                        include_exp = bool(body.get("includeExplanations", True))
+                        matches, meta = index.query(
+                            q_prof,
+                            top_k=top_k,
+                            mode=mode,
+                            exclude_ids=excl_ids,
+                            include_explanations=include_exp,
+                            cover_lookup=runtime.cover_lookup,
+                        )
+                        fb_source = str(body.get("feedbackSource") or "client")
+                        if fb_source not in SOURCES:
+                            fb_source = "client"
+                        for item in matches:
+                            c_mode = item["profileSummary"]["inputMode"]
+                            pm = (
+                                "rich_vs_rich"
+                                if (q_prof.input_mode == "rich_history" and c_mode == "rich_history")
+                                else ("sparse_vs_sparse" if (q_prof.input_mode == "sparse_ids" and c_mode == "sparse_ids") else "rich_vs_sparse")
+                            )
+                            item["similarityFeedbackToken"] = runtime.feedback.issue_similarity(
+                                sim_eng.model_version, mode, pm, float(item["score"]), fb_source
+                            )
+                        runtime.bump_requests()
+                        self._send_json(200, {
+                            "modelVersion": sim_eng.model_version,
+                            "catalogVectorVersion": sim_eng.catalog_vector_version,
+                            "profileAlgoVersion": USER_SIM_ALGO_VERSION,
+                            "calibrationVersion": sim_eng.calibration_version,
+                            "queryUser": {**q_meta, **q_prof.summary_dict()},
+                            "meta": {**meta, "skippedCandidates": skipped_cands},
+                            "items": matches,
+                        })
+                        return
+                finally:
+                    infer_sem.release()
 
             if path not in ("/recommend/v3/recommend", "/recommend", "/recommend/v3/compare", "/compare", "/recommend/v3/blind", "/blind"):
                 self._send_json(404, {"error": "NOT_FOUND"})

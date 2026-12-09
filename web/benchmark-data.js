@@ -30,3 +30,29 @@ export const ALGO_META = {
   als: { name: "ALS++", badge: "矩阵分解", desc: "128D 对数置信度与度缩放正则 GPU ALS，支持在线闭式 Fold-In 与零样本因子补全" },
   core23: { name: "Core 2.3", badge: "语义基线", desc: "番迹现网内容基线：EmbeddingGemma 256D 球面多簇画像 + 标签/主创/口碑 + MMR 多样化" },
 };
+
+// Track C: User Interest Similarity & Similar-User Retrieval Benchmark (verified from research/results/user_similarity/user_similarity_benchmark.json)
+export const TRACK_C_HEADERS = [
+  "画像表征方案", "50/50 拆半 R@1", "拆半 MRR", "ROC-AUC", "Cohen's d", "时序拆半 MRR", "未来同好 R@10", "kNN 未来 N@20", "枢纽 Gini ↓", "校准 ECE ↓"
+];
+
+export const TRACK_C_ROWS = [
+  { cells: ["Semantic Raw (EmbeddingGemma 256D)", "0.1008", "0.1454", "0.6838", "0.43", "0.0324", "0.7147", "0.1030", "0.748", "—"], highlight: false },
+  { cells: ["Semantic Centered (中心化 256D)", "0.1277", "0.1887", "0.8599", "1.54", "0.0469", "0.6824", "0.1008", "0.666", "—"], highlight: false },
+  { cells: ["EDLAE IDF+桥 Centered (192D)", "0.2952", "0.3867", "0.9645", "2.70", "0.0565", "0.6291", "0.1032", "0.540", "—"], highlight: false },
+  { cells: ["Mult-VAE++ Centered (256D)", "0.4738", "0.5567", "0.9744", "3.02", "0.1413", "0.6373", "0.1048", "0.510", "—"], highlight: false },
+  { cells: ["ALS++ Bridged Centered (128D)", "0.5516", "0.6251", "0.9776", "3.09", "0.1647", "0.6013", "0.0985", "0.515", "—"], highlight: false },
+  { cells: ["旧版 576D 基线 (未中心化/无 VAE)", "0.3781", "0.4561", "0.8944", "1.63", "0.0644", "0.6487", "0.1079", "0.622", "0.2932"], highlight: false },
+  { cells: ["三路协同 CF Centered (ED+MV+ALS)", "0.5516", "0.6278", "0.9807", "3.21", "0.1599", "0.6260", "0.1033", "0.522", "—"], highlight: false },
+  { cells: ["四路自适应融合 + 逻辑校准 (研究推荐)", "0.5639", "0.6378", "0.9801", "3.16", "0.1665", "0.6391", "0.1039", "0.533", "0.0229"], highlight: true },
+];
+
+export const USER_SIM_MODE_META = {
+  hybrid: { name: "四路自适应融合", badge: "研究推荐", desc: "中心化 EmbeddingGemma + EDLAE + Mult-VAE++ + ALS++ 自适应融合 + 逻辑回归校准" },
+  cf: { name: "三路协同画像", badge: "纯协同", desc: "中心化 ALS++ (0.55) + Mult-VAE++ (0.33) + EDLAE (0.12) 协同隐空间" },
+  semantic: { name: "语义画像", badge: "EmbeddingGemma", desc: "中心化 EmbeddingGemma 256D 语义质心 + 多兴趣簇对齐" },
+  als: { name: "ALS++ 128D", badge: "矩阵分解", desc: "128D 闭式加权矩阵分解 Fold-In（含零样本桥）" },
+  multvae: { name: "Mult-VAE++ 256D", badge: "深度变分", desc: "双通道正/负反馈变分编码器（最低枢纽偏差）" },
+  edlae: { name: "EDLAE 192D", badge: "去噪线性", desc: "IDF 加权去噪自编码器 + 零样本语义桥" },
+  legacy576: { name: "旧版 576D 基线", badge: "历史对照", desc: "早期未中心化 576D 拼接基线（无 Mult-VAE++ 与分数校准）" },
+};

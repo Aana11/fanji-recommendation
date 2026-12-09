@@ -74,6 +74,7 @@
       <button class="tab-btn active" data-tab="lab">实时推荐 &amp; 方案对照</button>
       <button class="tab-btn" data-tab="blind">双盲 A/B 测评</button>
       <button class="tab-btn" data-tab="similar">相似作品探索</button>
+      <button class="tab-btn" data-tab="usersim">用户兴趣比较 &amp; 相似度评测</button>
       <button class="tab-btn" data-tab="research">算法原理 &amp; 研究成果</button>
       <button class="tab-btn" data-tab="status">模型版本 &amp; 运行监控</button>
     </div>
@@ -270,6 +271,115 @@
       </div>
     </section>
 
+    <!-- TAB 3.5: Dual-User Interest Similarity & Peer Retrieval Lab -->
+    <section class="tab-panel" id="panel-usersim">
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h2>双用户兴趣比较 &amp; 相似用户检索评测</h2>
+            <p class="muted">
+              与作品推荐共用同一套 CPU 模型引擎（EmbeddingGemma 256D + EDLAE + Mult-VAE++ + ALS++）。
+              支持自由混搭「Bangumi 公开用户 / 示例画像 / 稀疏作品 ID 列表」进行双用户对比、跨作品共鸣解释与真实人工准确率反馈。
+            </p>
+          </div>
+        </div>
+
+        <div class="user-dual-grid">
+          <div class="user-input-card" id="usersim-card-a">
+            <div class="user-input-head">
+              <span class="user-badge">用户 A（基准）</span>
+              <div class="source-tabs" data-usim-src-tabs="a">
+                <button type="button" class="source-tab active" data-src="preset">示例画像</button>
+                <button type="button" class="source-tab" data-src="username">Bangumi 用户</button>
+                <button type="button" class="source-tab" data-src="sparse">稀疏 ID 列表</button>
+              </div>
+            </div>
+            <select id="usim-a-preset" class="select-input" aria-label="用户 A 示例画像"></select>
+            <input id="usim-a-username" type="text" class="text-input hidden" placeholder="输入用户 A 的 Bangumi 用户名或数字 ID..." maxlength="64" autocomplete="off" />
+            <textarea id="usim-a-sparse" class="textarea-input hidden" placeholder="粘贴 Bangumi 动画 ID（逗号或空格分隔），例如：10380, 37685, 324, 37742, 325585"></textarea>
+          </div>
+
+          <div class="user-input-card" id="usersim-card-b">
+            <div class="user-input-head">
+              <span class="user-badge b">用户 B（对照）</span>
+              <div class="source-tabs" data-usim-src-tabs="b">
+                <button type="button" class="source-tab active" data-src="preset">示例画像</button>
+                <button type="button" class="source-tab" data-src="username">Bangumi 用户</button>
+                <button type="button" class="source-tab" data-src="sparse">稀疏 ID 列表</button>
+              </div>
+            </div>
+            <select id="usim-b-preset" class="select-input" aria-label="用户 B 示例画像"></select>
+            <input id="usim-b-username" type="text" class="text-input hidden" placeholder="输入用户 B 的 Bangumi 用户名或数字 ID..." maxlength="64" autocomplete="off" />
+            <textarea id="usim-b-sparse" class="textarea-input hidden" placeholder="粘贴 Bangumi 动画 ID（逗号或空格分隔），例如：93044, 4019, 340, 1948, 842"></textarea>
+          </div>
+        </div>
+
+        <div class="toolbar" style="margin-bottom:10px;">
+          <div class="sim-mode-pills" id="usim-mode-pills"></div>
+          <div class="toolbar-right">
+            <button type="button" class="btn btn-primary" id="btn-run-usim-compare">比较双用户兴趣</button>
+            <button type="button" class="btn btn-outline" id="btn-run-usim-peers">检索与 A 最相似画像</button>
+          </div>
+        </div>
+
+        <div class="quick-anime-row">
+          <span class="preset-label">快速测试组合：</span>
+          <button type="button" class="chip-btn" data-usim-demo="scifi_arthouse">科幻悬疑 vs 文艺作者向</button>
+          <button type="button" class="chip-btn" data-usim-demo="sol_romance">日常治愈 vs 恋爱群像</button>
+          <button type="button" class="chip-btn" data-usim-demo="rich_vs_sparse">丰富画像 vs 稀疏 ID（跨源）</button>
+          <button type="button" class="chip-btn" data-usim-demo="recent_shonen">2024-26 新番 vs 热血冒险</button>
+        </div>
+
+        <div id="usim-error" class="alert-banner hidden" role="alert"></div>
+        <div id="usim-loading" class="loading-state hidden" style="margin-top:14px;">
+          <div class="spinner"></div>
+          <p>正在纯 CPU 构建双用户多空间画像（EmbeddingGemma + EDLAE + Mult-VAE++ + ALS++）...</p>
+        </div>
+      </div>
+
+      <div id="usim-result-stage" class="hidden">
+        <div id="usim-hero-card" class="sim-hero-card"></div>
+
+        <div class="section-card">
+          <h3>四路表征与历史基线对比（校准分数 vs 中心化余弦）</h3>
+          <p class="muted" style="margin:0 0 8px;font-size:13px;">
+            直观对照「语义画像 (EmbeddingGemma)」「协同画像 (ALS++ / Mult-VAE++ / EDLAE)」「四路自适应融合」与「旧版 576D 基线」对同一对用户的判断差异。
+          </p>
+          <div id="usim-channels-bars" class="rep-bars-list"></div>
+        </div>
+
+        <div class="compare-grid" style="margin-bottom:18px;">
+          <div class="compare-col" id="usim-profile-a"></div>
+          <div class="compare-col" id="usim-profile-b"></div>
+        </div>
+
+        <div class="section-card">
+          <h3>共同偏好与潜在共鸣解释</h3>
+          <div id="usim-explanation-body"></div>
+        </div>
+      </div>
+
+      <div id="usim-peers-stage" class="section-card hidden">
+        <div class="section-head">
+          <div>
+            <h3>相似用户检索排行（基于用户 A 检索候选画像池）</h3>
+            <p class="muted" id="usim-peers-sub">展示当前算法模式下候选池按校准契合度排序的结果，可切换上方算法模式实时观察排位变化。</p>
+          </div>
+        </div>
+        <div id="usim-peers-list" class="peer-rank-list"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-head">
+          <div>
+            <h3>真实用户相似度评测反馈统计</h3>
+            <p class="muted">收集来自客户端与网页实验室的匿名相似度评价，用于持续检验校准精度与跨源表现。</p>
+          </div>
+        </div>
+        <div id="usim-feedback-scoreboard" class="scoreboard-grid"></div>
+      </div>
+    </section>
+
     <!-- TAB 4: Algorithms & Research -->
     <section class="tab-panel" id="panel-research">
       <div class="section-card">
@@ -313,6 +423,16 @@
         <h3>Track B：现代 2026-H2 基准（T_cut = 2026-06-01，2,473 测试用户，1,000 Unseen Fold-In）</h3>
         <div class="table-wrap">
           <table class="data-table" id="table-track-b"></table>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3>Track C：用户兴趣相似度与相似用户检索基准（T_cut = 2026-06-01 零泄漏，1,965 留出测试用户）</h3>
+        <p class="muted" style="margin:0 0 12px;font-size:13px;">
+          在严格零泄漏的 20,048 名自维护匿名 Bangumi 用户集上，系统评测 EmbeddingGemma、EDLAE、Mult-VAE++、ALS++ 的互补性、中心化去各向异性、枢纽偏差抑制与逻辑回归分数校准。
+        </p>
+        <div class="table-wrap">
+          <table class="data-table" id="table-track-c"></table>
         </div>
       </div>
 
