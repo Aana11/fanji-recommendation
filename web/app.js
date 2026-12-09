@@ -646,9 +646,9 @@ function renderStatusCards(st) {
         .join(" · ") || "—",
     },
     ...(st.userSimilarity ? [{
-      title: "用户相似度引擎",
-      val: st.userSimilarity.profileAlgoVersion || "user-sim-v1",
-      sub: `校准 ${st.userSimilarity.calibrationSource || "—"} · 上限 ${st.userSimilarity.maxHistoryItems || 2000} 部 · 初始化 ${st.userSimilarity.initTimeMs || 0} ms`,
+      title: "用户相似度与画像索引",
+      val: st.userSimilarity.profileAlgoVersion || "user-sim-v1.1",
+      sub: `校准 ${st.userSimilarity.calibrationSource || "—"} · 完整收藏（无截断）· 已索引 ${st.userSimilarity.index?.totalIndexed || 0} 画像（${st.userSimilarity.index?.ramFootprintMb || 0} MB RAM）`,
     }] : []),
   ];
   grid.innerHTML = cards
@@ -874,7 +874,19 @@ function renderUserCompareResult(data) {
     sparse_vs_sparse: "稀疏 ID vs 稀疏 ID",
     rich_vs_sparse: "跨源：丰富画像 vs 稀疏 ID",
   };
+  const relLabels = {
+    high: ["高可信度", "green"],
+    medium: ["中等可信度", "blue"],
+    low: ["低样本谨慎参考", "orange"],
+    very_low: ["极低样本（已保守收缩）", "orange"],
+  };
+  const [relText, relCls] = relLabels[data.reliability] || ["常规可信", ""];
+  const shrinkNote =
+    typeof data.shrinkageFactor === "number" && data.shrinkageFactor < 0.94
+      ? ` · 低样本收缩 ×${data.shrinkageFactor.toFixed(2)} → ${Number(data.calibratedCosine).toFixed(4)}`
+      : "";
   const exp = data.explanation || {};
+  const semInfo = data.scoreSemantics || {};
   $("usim-hero-card").innerHTML = `
     <div class="sim-hero-top">
       <div>
@@ -882,15 +894,19 @@ function renderUserCompareResult(data) {
         <div class="sim-score-block">
           <span class="sim-score-big">${Number(data.score).toFixed(1)}%</span>
           <span class="sim-tier-pill">${esc(data.tier?.label || "")}</span>
-          <span class="muted" style="font-size:13px;">原始中心化余弦 <strong>${Number(data.rawCosine).toFixed(4)}</strong></span>
+          <span class="muted" style="font-size:13px;">原始中心化余弦 <strong>${Number(data.rawCosine).toFixed(4)}</strong>${esc(shrinkNote)}</span>
         </div>
         <p style="margin:8px 0 0;font-size:14px;color:var(--ink-2);">${esc(exp.summary || data.tier?.description || "")}</p>
         <div class="sim-meta-chips">
           <span class="tag-pill orange">超过 ${Number(data.percentile).toFixed(1)}% 随机用户对</span>
-          <span class="tag-pill green">置信度 ${Math.round((data.confidence || 0) * 100)}%</span>
+          <span class="tag-pill ${relCls}">${esc(relText)} · 置信度 ${Math.round((data.confidence || 0) * 100)}%</span>
           <span class="tag-pill blue">${esc(pairLabels[data.pairInputMode] || data.pairInputMode)}</span>
           <span class="tag-pill">直接系列重合 ${exp.directOverlap?.sharedSeriesCount || 0} 个 (Jaccard ${((exp.directOverlap?.seriesJaccard || 0) * 100).toFixed(1)}%)</span>
           <span class="tag-pill">CPU 耗时 ${data.latencyMs} ms</span>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:8px;">
+          <strong>口径说明：</strong>${esc(semInfo.scoreMeaning || "分数为平衡先验下的潜在品味等价后验概率（非直接看番重合率）。")}
+          ${esc(semInfo.confidenceMeaning || "")}
         </div>
       </div>
     </div>

@@ -24,3 +24,6 @@ train = [
 
 [tool.setuptools.packages.find]
 include = ["fanji_rec*"]
+
+[tool.setuptools.package-data]
+fanji_rec = ["data/*.json"]

@@ -25,8 +25,12 @@ from __future__ import annotations
 import base64
 import json
 import math
+import sqlite3
+import threading
 import time
+import zlib
 from collections import defaultdict
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -49,10 +53,21 @@ from .pack import Core30ServingEngine
 from .scoring import build_negative_indices, build_user_vector
 
 USER_SIM_SCHEMA_VERSION = 1
-USER_SIM_ALGO_VERSION = "user-sim-v1-research"
-MAX_SIMILARITY_HISTORY = 2000
+USER_SIM_ALGO_VERSION = "user-sim-v1.1"
+# Full catalog history supported (no 2,000-item truncation!). Only raw malformed duplicate floods are capped.
+MAX_SIMILARITY_HISTORY: Optional[int] = None
+MAX_RAW_INPUT_ROWS = 50000
+LOW_SAMPLE_SHRINKAGE_TAU = 6.0
 
 USER_SIM_MODES = ("hybrid", "semantic", "cf", "edlae", "multvae", "als", "legacy576")
+
+
+class ProfileVersionMismatchError(ValueError):
+    """Raised when comparing vector-only profiles built under incompatible collaborative model versions."""
+
+    def __init__(self, message: str, details: Optional[dict] = None):
+        super().__init__(message)
+        self.details = details or {}
 
 USER_SIM_MODE_CATALOG = [
     {
@@ -216,27 +231,33 @@ class NormalizedUserRecords:
     has_negatives: bool
     unmapped_or_nsfw_ignored: int
     total_supplied: int
+    truncated_by_input_cap: bool
     status_breakdown: Dict[str, int]
 
 
 def normalize_user_records(
     catalog: Catalog,
-    collections: Optional[Sequence[dict]] = None,
+    collections: Optional[Sequence] = None,
     subject_ids: Optional[Sequence[int]] = None,
-    max_items: int = MAX_SIMILARITY_HISTORY,
+    max_items: Optional[int] = MAX_SIMILARITY_HISTORY,
 ) -> NormalizedUserRecords:
-    """Unify sparse subject-ID lists and rich collection histories into canonical non-NSFW records."""
+    """Unify sparse subject-ID lists and rich collection histories (dicts or compact [sid,st,rt,ts] rows) without 2000-item truncation."""
     dedup: Dict[int, Tuple[int, int, float, float, int]] = {}
     unmapped = 0
     total_supplied = 0
+    truncated = False
     has_ratings = False
     has_statuses = False
     has_timestamps = False
     has_negatives = False
     explicit_sparse = collections is None and subject_ids is not None
 
+    eff_cap = max_items if (max_items is not None and max_items > 0) else MAX_RAW_INPUT_ROWS
+
     if subject_ids is not None:
-        for order_i, raw_sid in enumerate(subject_ids[:max_items]):
+        if len(subject_ids) > eff_cap:
+            truncated = True
+        for order_i, raw_sid in enumerate(subject_ids[:eff_cap]):
             total_supplied += 1
             try:
                 sid = int(raw_sid)
@@ -250,29 +271,44 @@ def normalize_user_records(
             dedup[idx] = (sid, STATUS_COLLECT, 0.0, 0.0, order_i)
 
     if collections is not None:
+        if len(collections) > eff_cap:
+            truncated = True
         seen_statuses: Set[int] = set()
-        for order_i, item in enumerate(collections[:max_items]):
-            if not isinstance(item, dict):
-                continue
-            if item.get("private") is True or item.get("isPrivate") is True:
-                continue
-            total_supplied += 1
-            try:
-                sid = int(item.get("subjectId") or item.get("subject_id") or 0)
-            except (TypeError, ValueError, OverflowError):
-                unmapped += 1
-                continue
-            raw_st = item.get("status") if item.get("status") is not None else item.get("type")
-            raw_rt = item.get("rating") if item.get("rating") is not None else item.get("rate")
-            raw_ts = (
-                item.get("interestAt")
-                if item.get("interestAt") is not None
-                else (
-                    item.get("updatedAt")
-                    if item.get("updatedAt") is not None
-                    else item.get("updated_at")
+        for order_i, item in enumerate(collections[:eff_cap]):
+            if isinstance(item, (list, tuple)) and len(item) >= 1:
+                # Compact row format: [subjectId, status?, rating?, updatedAt?]
+                total_supplied += 1
+                try:
+                    sid = int(item[0])
+                    raw_st = item[1] if len(item) >= 2 else None
+                    raw_rt = item[2] if len(item) >= 3 else None
+                    raw_ts = item[3] if len(item) >= 4 else None
+                except (TypeError, ValueError, OverflowError):
+                    unmapped += 1
+                    continue
+            elif isinstance(item, dict):
+                if item.get("private") is True or item.get("isPrivate") is True:
+                    continue
+                total_supplied += 1
+                try:
+                    sid = int(item.get("subjectId") or item.get("subject_id") or 0)
+                except (TypeError, ValueError, OverflowError):
+                    unmapped += 1
+                    continue
+                raw_st = item.get("status") if item.get("status") is not None else item.get("type")
+                raw_rt = item.get("rating") if item.get("rating") is not None else item.get("rate")
+                raw_ts = (
+                    item.get("interestAt")
+                    if item.get("interestAt") is not None
+                    else (
+                        item.get("updatedAt")
+                        if item.get("updatedAt") is not None
+                        else item.get("updated_at")
+                    )
                 )
-            )
+            else:
+                continue
+
             try:
                 st = int(raw_st) if raw_st is not None else STATUS_COLLECT
                 rt = float(raw_rt) if raw_rt is not None else 0.0
@@ -328,6 +364,7 @@ def normalize_user_records(
         has_negatives=has_negatives,
         unmapped_or_nsfw_ignored=unmapped,
         total_supplied=total_supplied,
+        truncated_by_input_cap=truncated,
         status_breakdown={STATUS_LABELS[k]: v for k, v in status_counts.items() if v > 0},
     )
 
@@ -357,6 +394,7 @@ class UserTasteProfile:
     warm_count: int = 0
     warm_coverage: float = 0.0
     unmapped_or_nsfw_ignored: int = 0
+    truncated_by_input_cap: bool = False
     activity_tier: str = "cold"
     niche_score: float = 1.0
     diversity_score: float = 0.0
@@ -421,6 +459,7 @@ class UserTasteProfile:
             "warmCollaborativeCount": self.warm_count,
             "warmCoverage": round(self.warm_coverage, 4),
             "unmappedOrNsfwIgnored": self.unmapped_or_nsfw_ignored,
+            "truncatedByInputCap": self.truncated_by_input_cap,
             "activityTier": self.activity_tier,
             "nicheScore": round(self.niche_score, 4),
             "diversityScore": round(self.diversity_score, 4),
@@ -530,6 +569,7 @@ class UserTasteProfile:
             warm_count=int(summ.get("warmCollaborativeCount", 0)),
             warm_coverage=float(summ.get("warmCoverage", 0.0)),
             unmapped_or_nsfw_ignored=int(summ.get("unmappedOrNsfwIgnored", 0)),
+            truncated_by_input_cap=bool(summ.get("truncatedByInputCap", False)),
             activity_tier=str(summ.get("activityTier", "cold")),
             niche_score=float(summ.get("nicheScore", 1.0)),
             diversity_score=float(summ.get("diversityScore", 0.0)),
@@ -620,6 +660,8 @@ class UserSimilarityEngine:
         if explicit_path is not None:
             candidates.append(Path(explicit_path))
         candidates.append(self.engine.pack_dir / "user_similarity_calibration.json")
+        pkg_data = Path(__file__).resolve().parent / "data" / f"user_similarity_calibration_{self.model_version}.json"
+        candidates.append(pkg_data)
         repo_cfg = Path(__file__).resolve().parent.parent / "configs" / f"user_similarity_calibration_{self.model_version}.json"
         candidates.append(repo_cfg)
         for p in candidates:
@@ -955,6 +997,7 @@ class UserSimilarityEngine:
             warm_count=n_warm,
             warm_coverage=float(warm_cov),
             unmapped_or_nsfw_ignored=norm.unmapped_or_nsfw_ignored,
+            truncated_by_input_cap=norm.truncated_by_input_cap,
             activity_tier=tier,
             niche_score=niche_score,
             diversity_score=div_score,
@@ -1065,6 +1108,22 @@ class UserSimilarityEngine:
 
         if upsert:
             for it in upsert:
+                if isinstance(it, (list, tuple)) and len(it) >= 1:
+                    try:
+                        sid = int(it[0])
+                    except (TypeError, ValueError):
+                        continue
+                    if sid <= 0:
+                        continue
+                    prev = ledger.get(sid, {})
+                    ledger[sid] = {
+                        "subjectId": sid,
+                        "status": it[1] if len(it) >= 2 and it[1] is not None else prev.get("status", STATUS_COLLECT),
+                        "rating": it[2] if len(it) >= 3 and it[2] is not None else prev.get("rating", 0.0),
+                        "updatedAt": it[3] if len(it) >= 4 and it[3] is not None else prev.get("updatedAt", 0.0),
+                    }
+                    upserted_cnt += 1
+                    continue
                 if not isinstance(it, dict) or it.get("private") is True or it.get("isPrivate") is True:
                     continue
                 try:
@@ -1112,38 +1171,96 @@ class UserSimilarityEngine:
             "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
         }
 
-    # ---- Calibration, Pairwise Similarity & Explanation ----
+    # ---- Calibration, Low-Sample Shrinkage, Pairwise Similarity & Explanation ----
 
-    def calibrate_score(self, raw_sim: float, mode: str = "hybrid") -> Tuple[float, float, float]:
-        """Map raw similarity to (calibrated_score_0_100, match_probability, empirical_percentile)."""
+    @staticmethod
+    def low_sample_shrinkage_factor(min_matched_count: int, tau: float = LOW_SAMPLE_SHRINKAGE_TAU) -> float:
+        """Empirical Bayes variance shrinkage factor sqrt(n / (n + tau)) suppressing 1-5 item false-high spikes."""
+        n = max(0, int(min_matched_count))
+        if n <= 0:
+            return 0.0
+        return math.sqrt(float(n) / (float(n) + float(tau)))
+
+    def calibrate_score(
+        self,
+        raw_sim: float,
+        mode: str = "hybrid",
+        min_matched_count: Optional[int] = None,
+    ) -> Tuple[float, float, float, float, float]:
+        """Map raw similarity to (calibrated_score_0_100, match_probability, percentile, calibrated_cosine, shrinkage_factor).
+
+        Calibration target:
+            Balanced logistic posterior P(same-taste equivalence | s) = sigmoid(a * s_eff + b)
+            fitted on 1:1 balanced same-user series-disjoint splits vs random distinct-user pairs.
+            When `min_matched_count` is provided, applies Empirical Bayes shrinkage
+            `s_eff = raw_sim * sqrt(n / (n + 6))` toward the random-pair baseline (`0.0`)
+            so ultra-light users (1-5 items) do not trigger false 95%+ matches.
+        """
         cal = self.cfg["calibration"]
+        shrink = (
+            self.low_sample_shrinkage_factor(min_matched_count)
+            if min_matched_count is not None
+            else 1.0
+        )
         if mode == "legacy576":
-            # Uncalibrated affine mapping for direct contrast with calibrated spaces
-            prob = max(0.0, min(1.0, (raw_sim + 1.0) / 2.0))
-            return round(prob * 100.0, 1), round(prob, 4), round(prob * 100.0, 1)
+            prob = max(0.0, min(1.0, (float(raw_sim) + 1.0) / 2.0))
+            return round(prob * 100.0, 1), round(prob, 4), round(prob * 100.0, 1), round(float(raw_sim), 4), 1.0
 
+        eff_sim = float(raw_sim) * shrink
         a = float(cal["slope_a"])
         b = float(cal["intercept_b"])
-        # Single-space centered vectors have slightly broader variance than 4-way fused; gently temper slope
         if mode in ("semantic", "edlae"):
             a *= 0.72
             b *= 0.85
         elif mode in ("multvae", "als"):
             a *= 0.88
             b *= 0.92
-        z = max(-30.0, min(30.0, a * float(raw_sim) + b))
+        z = max(-30.0, min(30.0, a * eff_sim + b))
         prob = 1.0 / (1.0 + math.exp(-z))
-        pct = _estimate_percentile(float(raw_sim), cal.get("neg_quantiles", {}))
-        return round(prob * 100.0, 1), round(prob, 4), pct
+        pct = _estimate_percentile(eff_sim, cal.get("neg_quantiles", {}))
+        return round(prob * 100.0, 1), round(prob, 4), pct, round(eff_sim, 4), round(shrink, 4)
 
-    def _pair_confidence(self, pa: UserTasteProfile, pb: UserTasteProfile) -> float:
+    def _pair_confidence_and_reliability(
+        self,
+        pa: UserTasteProfile,
+        pb: UserTasteProfile,
+        va: dict,
+        vb: dict,
+        semantic_fallback_used: bool = False,
+    ) -> Tuple[float, str, List[str]]:
         min_n = min(pa.matched_count, pb.matched_count)
+        min_warm = min(pa.warm_coverage, pb.warm_coverage)
         size_c = min(1.0, math.log1p(min_n) / math.log1p(45.0))
-        cov_c = 0.55 + 0.45 * min(pa.warm_coverage, pb.warm_coverage)
+        cov_c = 0.55 + 0.45 * min_warm
         rich_c = 1.0 if (pa.input_mode == "rich_history" and pb.input_mode == "rich_history") else (
             0.92 if (pa.input_mode == "rich_history" or pb.input_mode == "rich_history") else 0.86
         )
-        return round(max(0.15, min(1.0, size_c * cov_c * rich_c)), 3)
+        ver_c = 0.75 if semantic_fallback_used else 1.0
+        conf = round(max(0.10, min(1.0, size_c * cov_c * rich_c * ver_c)), 3)
+
+        warnings: List[str] = []
+        if min_n < 3:
+            warnings.append("VERY_LOW_SAMPLE_SIZE")
+        elif min_n < 8:
+            warnings.append("LOW_SAMPLE_SIZE")
+        if min_warm < 0.40:
+            warnings.append("LOW_WARM_COVERAGE")
+        if pa.input_mode == "sparse_ids" or pb.input_mode == "sparse_ids":
+            warnings.append("SPARSE_INPUT_MODE")
+        if va["status"] == "catalog_drifted_compatible" or vb["status"] == "catalog_drifted_compatible":
+            warnings.append("CROSS_CATALOG_VERSION")
+        if semantic_fallback_used:
+            warnings.append("MODEL_VERSION_MISMATCH_SEMANTIC_FALLBACK")
+
+        if min_n < 3:
+            rel = "very_low"
+        elif min_n < 8 or semantic_fallback_used or conf < 0.45:
+            rel = "low"
+        elif min_n < 20 or conf < 0.72:
+            rel = "medium"
+        else:
+            rel = "high"
+        return conf, rel, warnings
 
     def _multi_cluster_sim(self, pa: UserTasteProfile, pb: UserTasteProfile) -> Optional[float]:
         if len(pa.cluster_vectors) == 0 or len(pb.cluster_vectors) == 0:
@@ -1168,34 +1285,51 @@ class UserSimilarityEngine:
         profile_b: UserTasteProfile,
         mode: str = "hybrid",
         include_explanation: bool = True,
+        allow_semantic_fallback_on_version_mismatch: bool = False,
         cover_lookup=None,
     ) -> dict:
-        """Compare two UserTasteProfiles across all 4 representations + calibrated score + explanation."""
+        """Compare two UserTasteProfiles across all 4 representations + calibrated score + reliability + explanation."""
         t0 = time.perf_counter()
         m = (mode or "hybrid").lower().strip()
         if m not in USER_SIM_MODES:
             raise ValueError(f"Unsupported mode '{mode}'. Choose from {USER_SIM_MODES}")
 
-        # Version compatibility check (auto-rebuild seamlessly if model mismatched & ledger exists)
+        # Strict version compatibility enforcement:
+        # Collaborative latent spaces (EDLAE/MultVAE++/ALS++) are only defined up to orthogonal rotation
+        # across retrains; never silently dot-product mismatched collaborative model versions!
         va = self.check_profile_version(profile_a)
         vb = self.check_profile_version(profile_b)
         rebuilt_a = rebuilt_b = False
         if not va["compatibleForDirectCompare"] and va["canAutoRebuildFromLedger"]:
             profile_a, _ = self.update_profile(profile_a)
+            va = self.check_profile_version(profile_a)
             rebuilt_a = True
         if not vb["compatibleForDirectCompare"] and vb["canAutoRebuildFromLedger"]:
             profile_b, _ = self.update_profile(profile_b)
+            vb = self.check_profile_version(profile_b)
             rebuilt_b = True
 
+        semantic_fallback_used = False
+        incompatible_cf = (not va["compatibleForDirectCompare"]) or (not vb["compatibleForDirectCompare"])
+        if incompatible_cf and m != "semantic":
+            if allow_semantic_fallback_on_version_mismatch:
+                m = "semantic"
+                semantic_fallback_used = True
+            else:
+                raise ProfileVersionMismatchError(
+                    "画像协同模型版本与当前活跃引擎不一致且缺少可重建账本，请重新构建画像后再比较（或仅在语义模式下比较）",
+                    details={"profileA": va, "profileB": vb, "activeModelVersion": self.model_version},
+                )
+
         # Per-space similarities
-        sim_hybrid = float(np.dot(profile_a.fused_vec, profile_b.fused_vec))
-        sim_cf = float(np.dot(profile_a.cf_vec, profile_b.cf_vec))
+        sim_hybrid = float(np.dot(profile_a.fused_vec, profile_b.fused_vec)) if not incompatible_cf else 0.0
+        sim_cf = float(np.dot(profile_a.cf_vec, profile_b.cf_vec)) if not incompatible_cf else 0.0
         sim_sem = float(np.dot(profile_a.sem_centered, profile_b.sem_centered))
         sim_sem_raw = float(np.dot(profile_a.sem_raw, profile_b.sem_raw))
-        sim_ed = float(np.dot(profile_a.edlae_centered, profile_b.edlae_centered))
-        sim_mv = float(np.dot(profile_a.multvae_centered, profile_b.multvae_centered))
-        sim_als = float(np.dot(profile_a.als_centered, profile_b.als_centered))
-        sim_leg = float(np.dot(profile_a.legacy576_vec, profile_b.legacy576_vec))
+        sim_ed = float(np.dot(profile_a.edlae_centered, profile_b.edlae_centered)) if not incompatible_cf else 0.0
+        sim_mv = float(np.dot(profile_a.multvae_centered, profile_b.multvae_centered)) if not incompatible_cf else 0.0
+        sim_als = float(np.dot(profile_a.als_centered, profile_b.als_centered)) if not incompatible_cf else 0.0
+        sim_leg = float(np.dot(profile_a.legacy576_vec, profile_b.legacy576_vec)) if not incompatible_cf else 0.0
         sim_mc = self._multi_cluster_sim(profile_a, profile_b)
 
         recent_sim = None
@@ -1211,17 +1345,27 @@ class UserSimilarityEngine:
             "als": sim_als,
             "legacy576": sim_leg,
         }
+        min_n = min(profile_a.matched_count, profile_b.matched_count)
         primary_raw = raw_map[m]
-        cal_score, match_prob, percentile = self.calibrate_score(primary_raw, mode=m)
+        cal_score, match_prob, percentile, cal_cos, shrink_f = self.calibrate_score(
+            primary_raw, mode=m, min_matched_count=min_n
+        )
         tier_id, tier_label, tier_desc = _match_tier(cal_score)
-        confidence = self._pair_confidence(profile_a, profile_b)
+        confidence, reliability, warnings = self._pair_confidence_and_reliability(
+            profile_a, profile_b, va, vb, semantic_fallback_used=semantic_fallback_used
+        )
+        if reliability in ("low", "very_low"):
+            tier_desc = f"{tier_desc}（注：至少一方样本较少，已施加经验贝叶斯保守收缩，结果仅供初步参考）"
 
-        # Build detailed channel comparison (all modes calibrated for transparent side-by-side inspection)
+        # Build detailed channel comparison (all modes calibrated with the same low-sample shrinkage!)
         channels = {}
         for cm in USER_SIM_MODES:
-            cs, cp, cpct = self.calibrate_score(raw_map[cm], mode=cm)
+            if incompatible_cf and cm != "semantic":
+                continue
+            cs, cp, cpct, ccos, _ = self.calibrate_score(raw_map[cm], mode=cm, min_matched_count=min_n)
             channels[cm] = {
                 "rawCosine": round(raw_map[cm], 4),
+                "calibratedCosine": ccos,
                 "calibratedScore": cs,
                 "matchProbability": cp,
                 "percentile": cpct,
@@ -1232,14 +1376,12 @@ class UserSimilarityEngine:
         if recent_sim is not None:
             channels["recentSemanticCosine"] = recent_sim
 
-        # Compute direct overlap, rating agreement & rich explanation
         explanation = (
             self._explain_pair(profile_a, profile_b, raw_map, cal_score, tier_label, cover_lookup=cover_lookup)
             if include_explanation
             else {}
         )
 
-        # Pair-type metadata for analytics & research evaluation
         pair_mode = (
             "rich_vs_rich"
             if (profile_a.input_mode == "rich_history" and profile_b.input_mode == "rich_history")
@@ -1255,16 +1397,27 @@ class UserSimilarityEngine:
             "pairInputMode": pair_mode,
             "score": cal_score,
             "rawCosine": round(primary_raw, 4),
+            "calibratedCosine": cal_cos,
+            "shrinkageFactor": shrink_f,
             "matchProbability": match_prob,
             "percentile": percentile,
             "confidence": confidence,
+            "reliability": reliability,
+            "warnings": warnings,
             "tier": {"id": tier_id, "label": tier_label, "description": tier_desc},
+            "scoreSemantics": {
+                "calibrationTarget": "balanced_same_taste_equivalence_posterior",
+                "scoreMeaning": "在 50/50 平衡先验下，两份画像属于同一潜在品味等价类的校准后验概率（0–100%，非直接看番重合率）。",
+                "confidenceMeaning": "由双方较少收藏量、协同暖覆盖率、输入完整度与版本一致性决定的估计稳定性（0–1），不等同于相似程度。",
+                "shrinkageFormula": f"calibratedCosine = rawCosine * sqrt(min(nA, nB) / (min(nA, nB) + {LOW_SAMPLE_SHRINKAGE_TAU:g}))",
+            },
             "channels": channels,
             "versionCompatibility": {
                 "profileA": va["status"],
                 "profileB": vb["status"],
                 "autoRebuiltA": rebuilt_a,
                 "autoRebuiltB": rebuilt_b,
+                "semanticFallbackUsed": semantic_fallback_used,
             },
             "explanation": explanation,
             "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
@@ -1627,8 +1780,12 @@ class UserProfileIndex:
                 "displayName": self._labels.get(uid, uid),
                 "score": cmp_res["score"],
                 "rawCosine": cmp_res["rawCosine"],
+                "calibratedCosine": cmp_res["calibratedCosine"],
+                "shrinkageFactor": cmp_res["shrinkageFactor"],
                 "percentile": cmp_res["percentile"],
                 "confidence": cmp_res["confidence"],
+                "reliability": cmp_res["reliability"],
+                "warnings": cmp_res["warnings"],
                 "tier": cmp_res["tier"],
                 "channels": cmp_res["channels"],
                 "profileSummary": cand_prof.summary_dict(),
@@ -1639,5 +1796,518 @@ class UserProfileIndex:
             "mode": m,
             "poolSize": len(self._ids),
             "returned": len(results),
+            "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
+        }
+
+
+class _NamespaceVectorCache:
+    """Contiguous geometric-growth float32 matrix cache supporting O(1) incremental upsert & swap-remove."""
+
+    def __init__(self) -> None:
+        self.ids: List[str] = []
+        self.id_to_pos: Dict[str, int] = {}
+        self.labels: List[str] = []
+        self.profiles: List[UserTasteProfile] = []
+        self.matched_counts: np.ndarray = np.empty(0, dtype=np.int32)
+        self._mats: Dict[str, np.ndarray] = {}
+        self._capacity: int = 0
+        self._count: int = 0
+
+    def _ensure_capacity(self, needed: int, sample_profile: UserTasteProfile) -> None:
+        if needed <= self._capacity:
+            return
+        new_cap = max(needed, max(16, int(self._capacity * 1.5) + 16))
+        new_mc = np.zeros(new_cap, dtype=np.int32)
+        if self._count > 0:
+            new_mc[: self._count] = self.matched_counts[: self._count]
+        self.matched_counts = new_mc
+        for m in USER_SIM_MODES:
+            dim = len(sample_profile.vector_for_mode(m))
+            new_mat = np.zeros((new_cap, dim), dtype=np.float32)
+            if self._count > 0 and m in self._mats and self._mats[m].shape[1] == dim:
+                new_mat[: self._count] = self._mats[m][: self._count]
+            self._mats[m] = new_mat
+        self._capacity = new_cap
+
+    def upsert(self, user_id: str, profile: UserTasteProfile, display_name: str = "") -> None:
+        uid = str(user_id)
+        lbl = display_name or uid
+        pos = self.id_to_pos.get(uid)
+        if pos is not None:
+            # Handle rare vector-dimension shift on model architecture upgrade cleanly
+            if any(m not in self._mats or self._mats[m].shape[1] != len(profile.vector_for_mode(m)) for m in USER_SIM_MODES):
+                self._rebuild_from_profiles(uid, profile, lbl)
+                return
+            self.profiles[pos] = profile
+            self.labels[pos] = lbl
+            self.matched_counts[pos] = int(profile.matched_count)
+            for m in USER_SIM_MODES:
+                self._mats[m][pos] = profile.vector_for_mode(m)
+            return
+
+        if self._count > 0 and any(m not in self._mats or self._mats[m].shape[1] != len(profile.vector_for_mode(m)) for m in USER_SIM_MODES):
+            self._rebuild_from_profiles(uid, profile, lbl)
+            return
+
+        self._ensure_capacity(self._count + 1, profile)
+        pos = self._count
+        self.ids.append(uid)
+        self.id_to_pos[uid] = pos
+        self.labels.append(lbl)
+        self.profiles.append(profile)
+        self.matched_counts[pos] = int(profile.matched_count)
+        for m in USER_SIM_MODES:
+            self._mats[m][pos] = profile.vector_for_mode(m)
+        self._count += 1
+
+    def _rebuild_from_profiles(self, uid: str, profile: UserTasteProfile, lbl: str) -> None:
+        existing = {u: (self.profiles[i], self.labels[i]) for i, u in enumerate(self.ids)}
+        existing[uid] = (profile, lbl)
+        self.ids.clear()
+        self.id_to_pos.clear()
+        self.labels.clear()
+        self.profiles.clear()
+        self._mats.clear()
+        self._capacity = 0
+        self._count = 0
+        for u, (p, l) in existing.items():
+            # Only re-insert dimension-compatible rows
+            if all(len(p.vector_for_mode(m)) == len(profile.vector_for_mode(m)) for m in USER_SIM_MODES):
+                self.upsert(u, p, l)
+
+    def remove(self, user_id: str) -> bool:
+        uid = str(user_id)
+        pos = self.id_to_pos.pop(uid, None)
+        if pos is None:
+            return False
+        last = self._count - 1
+        if pos != last:
+            moved_id = self.ids[last]
+            self.ids[pos] = moved_id
+            self.id_to_pos[moved_id] = pos
+            self.labels[pos] = self.labels[last]
+            self.profiles[pos] = self.profiles[last]
+            self.matched_counts[pos] = self.matched_counts[last]
+            for m in USER_SIM_MODES:
+                self._mats[m][pos] = self._mats[m][last]
+        self.ids.pop()
+        self.labels.pop()
+        self.profiles.pop()
+        self._count -= 1
+        return True
+
+    def memory_bytes(self) -> int:
+        return sum(a.nbytes for a in self._mats.values()) + self.matched_counts.nbytes
+
+
+class ManagedUserIndex:
+    """Persistent (SQLite WAL) + O(1) incremental in-memory full-pool user profile index.
+
+    Designed for Fanji's account service and large-scale similar-user retrieval:
+      - No 64-candidate limit; no per-request index rebuild.
+      - Namespace-isolated (`default`, `fanji`, `presets`, etc.) with zlib-compressed profile storage.
+      - O(1) incremental upsert & swap-remove in contiguous float32 RAM matrices.
+      - Strict model-version compatibility masking during query + `rebuild_stale()` after hot-reload.
+    """
+
+    def __init__(self, db_path: Optional[Path] = None):
+        self.db_path = Path(db_path) if db_path is not None else None
+        self._lock = threading.RLock()
+        self._caches: Dict[str, _NamespaceVectorCache] = {}
+        if self.db_path is not None:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            with closing(self._connect()) as db, db:
+                db.executescript("""
+                    PRAGMA journal_mode=WAL;
+                    CREATE TABLE IF NOT EXISTS user_profiles_v1 (
+                        namespace TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        display_name TEXT NOT NULL,
+                        model_version TEXT NOT NULL,
+                        catalog_vector_version INTEGER NOT NULL,
+                        profile_algo_version TEXT NOT NULL,
+                        calibration_version TEXT NOT NULL,
+                        input_mode TEXT NOT NULL,
+                        matched_count INTEGER NOT NULL,
+                        warm_coverage REAL NOT NULL,
+                        activity_tier TEXT NOT NULL,
+                        updated_at_utc TEXT NOT NULL,
+                        profile_blob BLOB NOT NULL,
+                        PRIMARY KEY (namespace, user_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS user_profiles_v1_ver
+                        ON user_profiles_v1(namespace, model_version, profile_algo_version);
+                """)
+            self._load_all_from_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        assert self.db_path is not None
+        return sqlite3.connect(str(self.db_path), timeout=5.0)
+
+    def _load_all_from_db(self) -> None:
+        if self.db_path is None:
+            return
+        with self._lock, closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT namespace, user_id, display_name, profile_blob FROM user_profiles_v1 ORDER BY namespace, user_id"
+            ).fetchall()
+        with self._lock:
+            self._caches.clear()
+            for ns, uid, label, blob in rows:
+                try:
+                    raw = json.loads(zlib.decompress(blob).decode("utf-8"))
+                    prof = UserTasteProfile.from_dict(raw)
+                    cache = self._caches.setdefault(str(ns), _NamespaceVectorCache())
+                    cache.upsert(str(uid), prof, display_name=str(label))
+                except Exception:
+                    continue
+
+    def _serialize_blob(self, profile: UserTasteProfile) -> bytes:
+        raw = json.dumps(
+            profile.to_dict(include_vectors=True, include_incremental_state=True, compact_fp16=True),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return zlib.compress(raw, level=5)
+
+    def _db_row_tuple(self, namespace: str, user_id: str, display_name: str, profile: UserTasteProfile) -> tuple:
+        return (
+            namespace,
+            user_id,
+            display_name or user_id,
+            profile.model_version,
+            int(profile.catalog_vector_version),
+            profile.profile_algo_version,
+            profile.calibration_version,
+            profile.input_mode,
+            int(profile.matched_count),
+            float(profile.warm_coverage),
+            profile.activity_tier,
+            profile.updated_at_utc,
+            self._serialize_blob(profile),
+        )
+
+    def get(self, namespace: str, user_id: str) -> Optional[Tuple[UserTasteProfile, str]]:
+        ns = str(namespace or "default")
+        uid = str(user_id)
+        with self._lock:
+            cache = self._caches.get(ns)
+            if cache is None:
+                return None
+            pos = cache.id_to_pos.get(uid)
+            if pos is None:
+                return None
+            return cache.profiles[pos], cache.labels[pos]
+
+    def upsert(
+        self,
+        namespace: str,
+        user_id: str,
+        profile: UserTasteProfile,
+        display_name: str = "",
+        persist: bool = True,
+    ) -> None:
+        ns = str(namespace or "default")
+        uid = str(user_id)
+        lbl = display_name or uid
+        row_t = self._db_row_tuple(ns, uid, lbl, profile) if (persist and self.db_path is not None) else None
+        with self._lock:
+            if row_t is not None:
+                with closing(self._connect()) as db, db:
+                    db.execute(
+                        "INSERT OR REPLACE INTO user_profiles_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        row_t,
+                    )
+            cache = self._caches.setdefault(ns, _NamespaceVectorCache())
+            cache.upsert(uid, profile, display_name=lbl)
+
+    def batch_upsert(
+        self,
+        namespace: str,
+        entries: Sequence[Tuple[str, UserTasteProfile, str]],
+        persist: bool = True,
+    ) -> int:
+        ns = str(namespace or "default")
+        if not entries:
+            return 0
+        rows = (
+            [self._db_row_tuple(ns, str(uid), lbl or str(uid), prof) for uid, prof, lbl in entries]
+            if (persist and self.db_path is not None)
+            else None
+        )
+        with self._lock:
+            if rows is not None:
+                with closing(self._connect()) as db, db:
+                    db.executemany(
+                        "INSERT OR REPLACE INTO user_profiles_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        rows,
+                    )
+            cache = self._caches.setdefault(ns, _NamespaceVectorCache())
+            for uid, prof, lbl in entries:
+                cache.upsert(str(uid), prof, display_name=lbl or str(uid))
+        return len(entries)
+
+    def delete(self, namespace: str, user_ids: Sequence[str], persist: bool = True) -> int:
+        ns = str(namespace or "default")
+        uids = [str(u) for u in user_ids if str(u)]
+        if not uids:
+            return 0
+        removed = 0
+        with self._lock:
+            if persist and self.db_path is not None:
+                placeholders = ",".join("?" for _ in uids)
+                with closing(self._connect()) as db, db:
+                    db.execute(
+                        f"DELETE FROM user_profiles_v1 WHERE namespace = ? AND user_id IN ({placeholders})",
+                        (ns, *uids),
+                    )
+            cache = self._caches.get(ns)
+            if cache is not None:
+                for uid in uids:
+                    if cache.remove(uid):
+                        removed += 1
+                if cache._count == 0:
+                    self._caches.pop(ns, None)
+        return removed
+
+    def replace_ephemeral_namespace(
+        self,
+        namespace: str,
+        entries: Sequence[Tuple[str, UserTasteProfile, str]],
+    ) -> int:
+        """Atomically replace an in-memory-only namespace (e.g., pre-warmed `presets`)."""
+        ns = str(namespace)
+        new_cache = _NamespaceVectorCache()
+        for uid, prof, lbl in entries:
+            new_cache.upsert(str(uid), prof, display_name=lbl or str(uid))
+        with self._lock:
+            self._caches[ns] = new_cache
+        return new_cache._count
+
+    def rebuild_stale(
+        self,
+        sim_engine: UserSimilarityEngine,
+        namespace: Optional[str] = None,
+        include_catalog_drift: bool = False,
+        persist: bool = True,
+    ) -> dict:
+        """Re-encode indexed profiles whose model/algo (or optionally catalog) version is stale."""
+        t0 = time.perf_counter()
+        rebuilt = 0
+        skipped_no_ledger = 0
+        already_fresh = 0
+        with self._lock:
+            target_ns = [str(namespace)] if namespace is not None else list(self._caches.keys())
+            for ns in target_ns:
+                cache = self._caches.get(ns)
+                if cache is None or cache._count == 0:
+                    continue
+                updates: List[Tuple[str, UserTasteProfile, str]] = []
+                for pos in range(cache._count):
+                    uid = cache.ids[pos]
+                    prof = cache.profiles[pos]
+                    lbl = cache.labels[pos]
+                    vc = sim_engine.check_profile_version(prof)
+                    needs = (not vc["compatibleForDirectCompare"]) or (
+                        include_catalog_drift and vc["status"] != "exact_match"
+                    )
+                    if not needs:
+                        already_fresh += 1
+                        continue
+                    if not vc["canAutoRebuildFromLedger"]:
+                        skipped_no_ledger += 1
+                        continue
+                    new_prof, _ = sim_engine.update_profile(prof)
+                    updates.append((uid, new_prof, lbl))
+                if updates:
+                    self.batch_upsert(ns, updates, persist=(persist and ns != "presets"))
+                    rebuilt += len(updates)
+        return {
+            "rebuiltCount": rebuilt,
+            "alreadyFreshCount": already_fresh,
+            "skippedNoLedgerCount": skipped_no_ledger,
+            "activeModelVersion": sim_engine.model_version,
+            "activeCatalogVersion": sim_engine.catalog_vector_version,
+            "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
+        }
+
+    def status(self, sim_engine: Optional[UserSimilarityEngine] = None) -> dict:
+        with self._lock:
+            ns_stats = {}
+            total = 0
+            exact_cnt = 0
+            stale_model_cnt = 0
+            stale_cat_cnt = 0
+            ram_bytes = 0
+            for ns, cache in sorted(self._caches.items()):
+                n_ns = cache._count
+                total += n_ns
+                ram_bytes += cache.memory_bytes()
+                ns_exact = ns_stale_m = ns_stale_c = 0
+                if sim_engine is not None:
+                    for pos in range(n_ns):
+                        vc = sim_engine.check_profile_version(cache.profiles[pos])
+                        if vc["status"] == "exact_match":
+                            ns_exact += 1
+                        elif vc["status"] == "catalog_drifted_compatible":
+                            ns_stale_c += 1
+                        else:
+                            ns_stale_m += 1
+                exact_cnt += ns_exact
+                stale_model_cnt += ns_stale_m
+                stale_cat_cnt += ns_stale_c
+                ns_stats[ns] = {
+                    "count": n_ns,
+                    "ramMb": round(cache.memory_bytes() / (1024 * 1024), 3),
+                    "exactVersionCount": ns_exact,
+                    "staleCatalogCount": ns_stale_c,
+                    "staleModelCount": ns_stale_m,
+                }
+        db_mb = round(self.db_path.stat().st_size / (1024 * 1024), 3) if (self.db_path and self.db_path.exists()) else 0.0
+        return {
+            "persistent": self.db_path is not None,
+            "totalIndexed": total,
+            "exactVersionCount": exact_cnt,
+            "staleCatalogCount": stale_cat_cnt,
+            "staleModelCount": stale_model_cnt,
+            "ramFootprintMb": round(ram_bytes / (1024 * 1024), 3),
+            "diskDbMb": db_mb,
+            "namespaces": ns_stats,
+        }
+
+    def query(
+        self,
+        query_profile: UserTasteProfile,
+        sim_engine: UserSimilarityEngine,
+        namespaces: Sequence[str] = ("default",),
+        top_k: int = 10,
+        mode: str = "hybrid",
+        exclude_ids: Optional[Set[str]] = None,
+        min_matched_count: int = 0,
+        include_explanations: bool = True,
+        adhoc_candidates: Optional[Sequence[Tuple[str, UserTasteProfile, str]]] = None,
+        cover_lookup=None,
+    ) -> Tuple[List[dict], dict]:
+        """Fast exact pure-NumPy top-K retrieval across persistent namespaces + optional ad-hoc candidates (zero rebuild)."""
+        t0 = time.perf_counter()
+        m = (mode or "hybrid").lower().strip()
+        if m not in USER_SIM_MODES:
+            raise ValueError(f"Unsupported mode '{mode}'. Choose from {USER_SIM_MODES}")
+
+        # Ensure query profile matches active model version if collaborative mode is requested
+        qv = sim_engine.check_profile_version(query_profile)
+        if not qv["compatibleForDirectCompare"] and m != "semantic":
+            if qv["canAutoRebuildFromLedger"]:
+                query_profile, _ = sim_engine.update_profile(query_profile)
+            else:
+                raise ProfileVersionMismatchError(
+                    "查询画像模型版本与当前活跃引擎不一致，请先重建画像",
+                    details={"queryProfile": qv, "activeModelVersion": sim_engine.model_version},
+                )
+
+        q_vec = query_profile.vector_for_mode(m)
+        excl = exclude_ids or set()
+        scored_pool: List[Tuple[float, str, UserTasteProfile, str]] = []
+        pool_total = 0
+        skipped_incompat = 0
+        seen_ids: Set[str] = set()
+
+        with self._lock:
+            for ns in namespaces:
+                cache = self._caches.get(str(ns))
+                if cache is None or cache._count == 0 or m not in cache._mats:
+                    continue
+                n_ns = cache._count
+                mat = cache._mats[m][:n_ns]
+                if mat.shape[1] != len(q_vec):
+                    skipped_incompat += n_ns
+                    continue
+                sims = (mat @ q_vec).astype(np.float32)
+
+                # Mask incompatible collaborative versions & min_matched_count & exclusions before argpartition
+                valid_mask = np.ones(n_ns, dtype=bool)
+                if min_matched_count > 0:
+                    valid_mask &= cache.matched_counts[:n_ns] >= min_matched_count
+                if m != "semantic":
+                    act_mv = sim_engine.model_version
+                    act_av = USER_SIM_ALGO_VERSION
+                    for pos in range(n_ns):
+                        p_i = cache.profiles[pos]
+                        if p_i.model_version != act_mv or p_i.profile_algo_version != act_av:
+                            valid_mask[pos] = False
+                            skipped_incompat += 1
+                if excl:
+                    for ex_id in excl:
+                        epos = cache.id_to_pos.get(ex_id)
+                        if epos is not None:
+                            valid_mask[epos] = False
+
+                pool_total += int(valid_mask.sum())
+                sims_masked = np.where(valid_mask, sims, -2.0)
+                k_take = min(max(top_k * 2, top_k + 8), n_ns)
+                top_pos = np.argpartition(sims_masked, -k_take)[-k_take:]
+                top_pos = top_pos[np.argsort(-sims_masked[top_pos], kind="mergesort")]
+                for pos in top_pos:
+                    pi = int(pos)
+                    if sims_masked[pi] <= -1.5:
+                        break
+                    uid = cache.ids[pi]
+                    if uid in seen_ids:
+                        continue
+                    seen_ids.add(uid)
+                    scored_pool.append((float(sims_masked[pi]), uid, cache.profiles[pi], cache.labels[pi]))
+
+        # Merge optional ad-hoc candidates (outside the index lock!)
+        if adhoc_candidates:
+            for uid, prof, lbl in adhoc_candidates:
+                if uid in excl or uid in seen_ids:
+                    continue
+                if min_matched_count > 0 and prof.matched_count < min_matched_count:
+                    continue
+                vc = sim_engine.check_profile_version(prof)
+                if not vc["compatibleForDirectCompare"] and m != "semantic":
+                    if vc["canAutoRebuildFromLedger"]:
+                        prof, _ = sim_engine.update_profile(prof)
+                    else:
+                        skipped_incompat += 1
+                        continue
+                pool_total += 1
+                seen_ids.add(uid)
+                sim_val = float(np.dot(prof.vector_for_mode(m), q_vec))
+                scored_pool.append((sim_val, uid, prof, lbl or uid))
+
+        scored_pool.sort(key=lambda x: (-x[0], x[1]))
+        results: List[dict] = []
+        for _, uid, cand_prof, lbl in scored_pool[:top_k]:
+            cmp_res = sim_engine.compare_profiles(
+                query_profile,
+                cand_prof,
+                mode=m,
+                include_explanation=include_explanations,
+                cover_lookup=cover_lookup,
+            )
+            results.append({
+                "candidateId": uid,
+                "displayName": lbl,
+                "score": cmp_res["score"],
+                "rawCosine": cmp_res["rawCosine"],
+                "calibratedCosine": cmp_res["calibratedCosine"],
+                "shrinkageFactor": cmp_res["shrinkageFactor"],
+                "percentile": cmp_res["percentile"],
+                "confidence": cmp_res["confidence"],
+                "reliability": cmp_res["reliability"],
+                "warnings": cmp_res["warnings"],
+                "tier": cmp_res["tier"],
+                "channels": cmp_res["channels"],
+                "profileSummary": cand_prof.summary_dict(),
+                "explanation": cmp_res["explanation"] if include_explanations else None,
+            })
+
+        return results, {
+            "mode": m,
+            "namespaces": list(namespaces),
+            "poolSize": pool_total,
+            "returned": len(results),
+            "skippedIncompatibleCount": skipped_incompat,
             "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
         }

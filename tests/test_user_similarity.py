@@ -12,6 +12,7 @@ Verifies:
 """
 from __future__ import annotations
 
+import gzip
 import json
 import shutil
 import tempfile
@@ -29,6 +30,8 @@ from fanji_rec.pack import Core30ServingEngine
 from fanji_rec.serving import ctl
 from fanji_rec.serving.server import EngineRuntime, make_http_handler
 from fanji_rec.user_similarity import (
+    ManagedUserIndex,
+    ProfileVersionMismatchError,
     USER_SIM_ALGO_VERSION,
     USER_SIM_MODES,
     USER_SIM_SCHEMA_VERSION,
@@ -300,9 +303,154 @@ class TestUserSimilarityEngineAndAPI(unittest.TestCase):
             self.assertEqual(upg_res["profile"]["modelVersion"], "core30-sim-v2")
             self.assertTrue(upg_res["update"]["rebuiltForVersionUpgrade"])
             self.assertEqual(upg_res["update"]["versionCheckBefore"]["status"], "model_version_mismatch")
+
+            # 7. Vector-only stale profile (no ledger) MUST be rejected with 409 unless explicit semantic fallback!
+            stale_no_ledger = dict(prof_a_dict)
+            stale_no_ledger.pop("incrementalState", None)
+            with self.assertRaises(urllib.error.HTTPError) as ver_err:
+                req_json("POST", "/recommend/v3/users/compare", {
+                    "userA": {"profile": stale_no_ledger},
+                    "userB": {"subjectIds": [100, 101, 102, 103]},
+                    "mode": "hybrid",
+                })
+            self.assertEqual(ver_err.exception.code, 409)
+            ver_err.exception.close()
+
+            st, fb_sem = req_json("POST", "/recommend/v3/users/compare", {
+                "userA": {"profile": stale_no_ledger},
+                "userB": {"subjectIds": [100, 101, 102, 103]},
+                "mode": "hybrid",
+                "allowSemanticFallbackOnVersionMismatch": True,
+            })
+            self.assertEqual(st, 200)
+            self.assertEqual(fb_sem["mode"], "semantic")
+            self.assertTrue(fb_sem["versionCompatibility"]["semanticFallbackUsed"])
+            self.assertIn("MODEL_VERSION_MISMATCH_SEMANTIC_FALLBACK", fb_sem["warnings"])
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_low_sample_shrinkage_and_full_history_no_2000_cap(self) -> None:
+        # 1. Low-sample Empirical Bayes shrinkage prevents 2-item false-high spikes!
+        p_tiny_a = self.sim.build_profile(subject_ids=[100, 101])
+        p_tiny_b = self.sim.build_profile(subject_ids=[100, 101])
+        cmp_tiny = self.sim.compare_profiles(p_tiny_a, p_tiny_b, mode="hybrid")
+        self.assertEqual(cmp_tiny["reliability"], "very_low")
+        self.assertIn("VERY_LOW_SAMPLE_SIZE", cmp_tiny["warnings"])
+        self.assertLess(cmp_tiny["shrinkageFactor"], 0.55)
+        self.assertLess(cmp_tiny["calibratedCosine"], cmp_tiny["rawCosine"])
+        self.assertIn("scoreSemantics", cmp_tiny)
+
+        # 2. Full history beyond 2,000 items (no 2,000-item truncation!) + compact row input
+        big_sids = list(range(1000, 3600))  # 2,600 subjects (> 2,000!)
+        big_snap = _write_synthetic_snapshot(self.tmp / "snap_big", big_sids, vector_version=4004)
+        big_cat = Catalog.load(big_snap)
+        compact_rows = [[sid, 2, 8.0, 1700000000 + i] for i, sid in enumerate(big_sids)]
+        norm = normalize_user_records(big_cat, collections=compact_rows)
+        self.assertEqual(len(norm.records), 2600)
+        self.assertFalse(norm.truncated_by_input_cap)
+
+    def test_managed_persistent_user_index_over_64_users_delta_restart_and_security(self) -> None:
+        ctl.cmd_activate(self.state_dir, "core30-sim-v1", self.snap_dir, None)
+        runtime = EngineRuntime(catalog_dir=self.snap_dir, state_dir=self.state_dir)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_http_handler(runtime))
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+
+            def req(method: str, path: str, body: dict | None = None, extra_headers: dict | None = None, use_gzip: bool = False):
+                hdrs = dict(extra_headers or {})
+                data = None
+                if body is not None:
+                    raw = json.dumps(body).encode("utf-8")
+                    if use_gzip:
+                        data = gzip.compress(raw)
+                        hdrs["Content-Encoding"] = "gzip"
+                    else:
+                        data = raw
+                    hdrs["Content-Type"] = "application/json"
+                r = urllib.request.Request(base + path, data=data, headers=hdrs, method=method)
+                with urllib.request.urlopen(r, timeout=15.0) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            # 1. Proxied external request (X-Real-IP present) MUST be blocked from index mutations (403)
+            with self.assertRaises(urllib.error.HTTPError) as forbidden:
+                req("POST", "/recommend/v3/users/index/upsert",
+                    {"namespace": "fanji", "userId": "u1", "subjectIds": [100, 101, 102]},
+                    extra_headers={"X-Real-IP": "203.0.113.10"})
+            self.assertEqual(forbidden.exception.code, 403)
+            forbidden.exception.close()
+
+            # 2. Batch index 95 users (> old 64-candidate cap!) using gzip request body + compact rows
+            batch_items = []
+            for u_i in range(95):
+                cluster = u_i % 3
+                sids = [100 + cluster * 20 + ((u_i + j) % 15) for j in range(8)]
+                batch_items.append({
+                    "userId": f"fanji_u_{u_i:03d}",
+                    "displayName": f"User {u_i}",
+                    "collections": [[s, 2, 9, 1700000000 + j] for j, s in enumerate(sids)],
+                })
+            st, b_res = req("POST", "/recommend/v3/users/index/batch", {"namespace": "fanji", "items": batch_items}, use_gzip=True)
+            self.assertEqual(st, 200)
+            self.assertEqual(b_res["upsertedCount"], 95)
+            self.assertEqual(b_res["index"]["namespaces"]["fanji"]["count"], 95)
+
+            # 3. Single delta incremental upsert on already-indexed user
+            st, d_res = req("POST", "/recommend/v3/users/index/upsert", {
+                "namespace": "fanji",
+                "userId": "fanji_u_000",
+                "upsert": [[115, 2, 10, 1700009999]],
+                "removeSubjectIds": [100],
+            })
+            self.assertEqual(st, 200)
+            self.assertIsNotNone(d_res["update"])
+            self.assertEqual(d_res["update"]["upsertedCount"], 1)
+
+            # 4. Query full persistent index by queryUserId (zero re-encoding, >64 pool!)
+            st, q_res = req("POST", "/recommend/v3/users/similar", {
+                "indexNamespace": "fanji",
+                "queryUserId": "fanji_u_000",
+                "mode": "hybrid",
+                "topK": 15,
+            })
+            self.assertEqual(st, 200)
+            self.assertEqual(q_res["meta"]["poolSize"], 94)  # 95 minus self
+            self.assertEqual(len(q_res["items"]), 15)
+            self.assertNotIn("fanji_u_000", [x["candidateId"] for x in q_res["items"]])
+
+            # 5. Delete 5 users in O(1) swap-remove & verify count
+            st, del_res = req("POST", "/recommend/v3/users/index/delete", {
+                "namespace": "fanji",
+                "userIds": ["fanji_u_090", "fanji_u_091", "fanji_u_092", "fanji_u_093", "fanji_u_094"],
+            })
+            self.assertEqual(st, 200)
+            self.assertEqual(del_res["removedCount"], 5)
+            self.assertEqual(del_res["index"]["namespaces"]["fanji"]["count"], 90)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 6. Restart persistence + automatic stale rebuild on new model pack hot-reload!
+        restarted = EngineRuntime(catalog_dir=self.snap_dir, state_dir=self.state_dir)
+        st_idx = restarted.user_index.status(restarted.user_sim_engine())
+        self.assertEqual(st_idx["namespaces"]["fanji"]["count"], 90)
+        self.assertEqual(st_idx["namespaces"]["fanji"]["exactVersionCount"], 90)
+
+        next_pack = self.state_dir / "models" / "core30-sim-v2"
+        shutil.copytree(self.pack_dir, next_pack)
+        mpath = next_pack / "pack_manifest.json"
+        m = json.loads(mpath.read_text(encoding="utf-8"))
+        m["model_version"] = "core30-sim-v2"
+        mpath.write_text(json.dumps(m), encoding="utf-8")
+        ctl.cmd_activate(self.state_dir, "core30-sim-v2", self.snap_dir, None)
+        self.assertTrue(restarted.reload(force=False)["reloaded"])
+        st_after = restarted.user_index.status(restarted.user_sim_engine())
+        self.assertEqual(st_after["namespaces"]["fanji"]["count"], 90)
+        self.assertEqual(st_after["namespaces"]["fanji"]["staleModelCount"], 0)
+        self.assertEqual(st_after["namespaces"]["fanji"]["exactVersionCount"], 90)
 
 
 if __name__ == "__main__":

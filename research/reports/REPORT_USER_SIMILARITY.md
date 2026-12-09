@@ -204,9 +204,18 @@ python -m fanji_rec.serving.server --host 127.0.0.1 --port 8088 \
 
 ---
 
-## 5. 局限性与上线前审核建议
+## 5. 工程收口验收补充（完整历史、全量索引、低样本与跨版本可靠性）
 
-1. **离线拆半 vs 真实社交同好体感**：离线拆半与未来观看一致性衡量的是隐式兴趣同构性，不能完全等同于人类主观的“同好感”（例如用户可能更看重极少数本命神作的共鸣）。本分支已在 Web Lab 与客户端共享协议中内置了 5 档匿名真实用户反馈（`very_accurate / accurate / overestimated / underestimated / inaccurate`），建议在灰度期间收集至少 200+ 真实反馈后再决定是否微调校准斜率或语义/协同比例。
-2. **线上部署门槛（审核后执行）**：
-   - 合并 `research/user-similarity` 至 `experiment` 验收后，需同步更新 `sim-cloud` 上的 `70-rec-lab.inc`（开放 `/recommend/v3/users/*` 路由及 `256k` 正文上限）与 `configs/user_similarity_calibration_core30-v3.0.0-fresh202612.json`；
-   - 原有 `/recommend/v3/{recommend,compare,blind,similar,feedback}` 契约 100% 保持兼容，不改变现有作品推荐默认算法或模型包格式。
+基于审核意见，在 `experiment` 分支完成了以下四项工程收口并同步更新线上服务契约（见 [USER_SIMILARITY_API.md](../../docs/USER_SIMILARITY_API.md)）：
+
+1. **移除 2,000 部固定截断 + 超重度用户 CPU 压测（单线程 OpenBLAS，`core30-v3.0.0-fresh202612`）**：
+   - `normalize_user_records` 移除 `2,000` 部硬截断，完整消费全目录非 NSFW 收藏（支持紧凑数组行 `[sid, st, rt, ts]`、HTTP `2 MiB` 正文与 `Content-Encoding: gzip`）。
+   - 超重度用户纯 CPU 构建实测（无 NaN/溢出，`norm = 1.0000`）：`500` 部 **`8.34 ms`** · `1,000` 部 **`15.44 ms`** · `2,500` 部 **`34.39 ms`** · `5,000` 部 **`73.74 ms`**（纯向量序列化 `16.6 KB`）· `10,000` 部 **`169.47 ms`**。
+2. **持久化全量画像索引与 O(1) 增量维护（`ManagedUserIndex`）**：
+   - 新增 SQLite WAL（zlib 压缩画像持久化）+ 按命名空间隔离的连续 `float32` 内存矩阵缓存，支持 `O(1)` 增量 upsert / swap-remove，彻底消除 64 候选限制与每次请求重建索引开销；预热内置 `presets` 命名空间，并为番迹账号服务提供回环/密钥受控的 `/recommend/v3/users/index/{status,upsert,batch,delete,rebuild}` 与按 `queryUserId` 零重编码检索能力；模型热更新时自动重建过期画像。
+3. **低样本收缩、分数口径与跨版本护栏**：
+   - 明确 `score` 为 50/50 平衡先验下同品味等价类后验概率（非看番重合率），`confidence / reliability` 独立刻画估计稳定性。
+   - 审计发现未收缩时 `1–5` 部极低样本随机陌生人假高分率达 `7.0%–8.1%`（`p95 = 91%–97%`）；引入经验贝叶斯方差收缩 $\sqrt{\min(n_A, n_B)/(\min(n_A, n_B) + 6)}$ 后大幅压低低样本假高分，同时保持常规/重度用户校准无损。
+   - 实测跨模型重训版本（`v1` vs `v3.0.0`）同一用户协同向量余弦归零（`EDLAE +0.025`, `MultVAE -0.009`, `ALS -0.002`）而语义保持 `+0.975`；因此带账本画像自动重建，无账本跨版本画像默认返回 `409 PROFILE_VERSION_MISMATCH`（或显式启用语义降级并带告警），杜绝静默失真。
+4. **局限与持续演进**：
+   - 线下指标仍需配合线上 Web Lab 与客户端匿名 `similarity_vote` 真实反馈持续迭代；既有作品推荐主链路（`/recommend /compare /blind /similar`）与模型包格式保持 100% 稳定兼容。

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -41,20 +42,24 @@ from ..catalog import Catalog, SubjectMeta
 from ..constants import DEFAULT_USER_AGENT, STATUS_LABELS
 from ..pack import Core30ServingEngine, SUPPORTED_ALGORITHMS
 from ..user_similarity import (
+    MAX_RAW_INPUT_ROWS,
     MAX_SIMILARITY_HISTORY,
+    ManagedUserIndex,
+    ProfileVersionMismatchError,
     USER_SIM_ALGO_VERSION,
     USER_SIM_MODE_CATALOG,
     USER_SIM_MODES,
-    UserProfileIndex,
     UserSimilarityEngine,
     UserTasteProfile,
 )
 from .feedback import CARD_VOTES, SIMILARITY_VOTES, SOURCES, FeedbackStore
 
 MAX_BODY_BYTES = 65536
-MAX_USER_SIM_BODY_BYTES = 262144
-MAX_SIMILAR_CANDIDATES = 64
+MAX_USER_SIM_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB (supports full ultra-heavy 10,000+ anime collections)
+MAX_ADHOC_CANDIDATES = 256
+MAX_INDEX_BATCH_ITEMS = 1000
 MAX_CONCURRENT_INFERENCE = 4
+NAMESPACE_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 ALLOWED_ORIGINS = (
     "https://aana11.github.io",
@@ -311,14 +316,17 @@ class EngineRuntime:
         cover_db_path: Optional[Path] = None,
         proxy_url: str = "",
         proxy_key: str = "",
+        index_admin_key: str = "",
     ):
         self.catalog_dir = Path(catalog_dir)
         self.state_dir = Path(state_dir)
         self.explicit_model_dir = Path(model_dir) if model_dir else None
         self.cover_lookup = CoverLookup(cover_db_path)
         self.feedback = FeedbackStore(self.state_dir / "feedback.sqlite3")
+        self.user_index = ManagedUserIndex(self.state_dir / "user_index.sqlite3")
         self.proxy_url = proxy_url.rstrip("/")
         self.proxy_key = proxy_key
+        self.index_admin_key = index_admin_key
         self._blind_lock = threading.Lock()
         self._blind_rounds: OrderedDict[str, BlindRound] = OrderedDict()
 
@@ -381,6 +389,18 @@ class EngineRuntime:
                 allow_async_catalog=True,
             )
             new_user_sim = UserSimilarityEngine(new_engine)
+            # Pre-warm built-in presets namespace once per load/reload (zero per-request rebuild!)
+            preset_entries = [
+                (
+                    f"preset:{p['id']}",
+                    new_user_sim.build_profile(collections=p["collections"], now_ts=time.time()),
+                    p["label"],
+                )
+                for p in SAMPLE_PERSONAS
+            ]
+            self.user_index.replace_ephemeral_namespace("presets", preset_entries)
+            # Automatically rebuild any persistent profiles whose collaborative model version drifted
+            rebuild_info = self.user_index.rebuild_stale(new_user_sim, include_catalog_drift=False)
 
             with self._lock:
                 self._engine = new_engine
@@ -393,7 +413,8 @@ class EngineRuntime:
             print(
                 f"[fanji-rec-core] Loaded model={new_engine.manifest.get('model_version')} "
                 f"catalog_v={new_catalog.vector_version} load={new_engine.load_time_sec:.2f}s "
-                f"ram={new_engine.memory_footprint_mb()}MB bridged_new={new_engine.compatibility_report['zero_shot_bridged_items']}",
+                f"ram={new_engine.memory_footprint_mb()}MB bridged_new={new_engine.compatibility_report['zero_shot_bridged_items']} "
+                f"user_sim_cal={new_user_sim.calibration_source} index_rebuilt={rebuild_info['rebuiltCount']}",
                 flush=True,
             )
             return {"reloaded": True, "catalogVectorVersion": new_catalog.vector_version, "modelVersion": new_engine.manifest.get("model_version")}
@@ -587,7 +608,10 @@ class EngineRuntime:
                 "calibrationSource": self.user_sim_engine().calibration_source,
                 "initTimeMs": self.user_sim_engine().init_time_ms,
                 "maxHistoryItems": MAX_SIMILARITY_HISTORY,
+                "maxRawInputRows": MAX_RAW_INPUT_ROWS,
+                "maxBodyBytes": MAX_USER_SIM_BODY_BYTES,
                 "supportedModes": list(USER_SIM_MODES),
+                "index": self.user_index.status(self.user_sim_engine()),
             },
             "installedModels": self.installed_versions(),
             "collector": self.get_collector_status(),
@@ -728,6 +752,15 @@ def make_http_handler(runtime: EngineRuntime):
         def _client_key(self) -> str:
             return self.headers.get("X-Real-IP") or self.client_address[0]
 
+        def _check_index_admin(self) -> bool:
+            """Allow managed index mutations ONLY via valid X-Fanji-Index-Key or direct unproxied loopback."""
+            if runtime.index_admin_key:
+                got = self.headers.get("X-Fanji-Index-Key") or ""
+                return hmac.compare_digest(got.encode("utf-8"), runtime.index_admin_key.encode("utf-8"))
+            is_loopback = self.client_address[0] in ("127.0.0.1", "::1")
+            proxied = bool(self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For"))
+            return is_loopback and not proxied
+
         def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> Optional[dict]:
             cl = self.headers.get("Content-Length")
             if not cl or not cl.isdigit():
@@ -739,6 +772,16 @@ def make_http_handler(runtime: EngineRuntime):
                 self._send_json(413, {"error": "BODY_TOO_LARGE", "message": f"请求体超过 {limit_kb} KiB 限制"})
                 return None
             raw = self.rfile.read(length)
+            if (self.headers.get("Content-Encoding") or "").strip().lower() == "gzip":
+                try:
+                    with gzip.GzipFile(fileobj=__import__("io").BytesIO(raw)) as gz:
+                        raw = gz.read(max_bytes + 1)
+                    if len(raw) > max_bytes:
+                        self._send_json(413, {"error": "BODY_TOO_LARGE", "message": "解压后请求体超出限制"})
+                        return None
+                except Exception:
+                    self._send_json(400, {"error": "INVALID_GZIP", "message": "Gzip 请求体解压失败"})
+                    return None
             try:
                 obj = json.loads(raw.decode("utf-8"))
                 if not isinstance(obj, dict):
@@ -938,6 +981,27 @@ def make_http_handler(runtime: EngineRuntime):
                 }, cache_control="public, max-age=30")
                 return
 
+            if path in ("/recommend/v3/users/index/status", "/users/index/status"):
+                sim_eng = runtime.user_sim_engine()
+                idx_stat = runtime.user_index.status(sim_eng)
+                if not self._check_index_admin():
+                    # Public callers only see aggregate preset pool & total count (never private namespace names)
+                    idx_stat = {
+                        "persistent": idx_stat["persistent"],
+                        "totalIndexed": idx_stat["totalIndexed"],
+                        "exactVersionCount": idx_stat["exactVersionCount"],
+                        "staleCatalogCount": idx_stat["staleCatalogCount"],
+                        "staleModelCount": idx_stat["staleModelCount"],
+                        "presetPoolSize": (idx_stat["namespaces"].get("presets") or {}).get("count", 0),
+                    }
+                self._send_json(200, {
+                    "modelVersion": sim_eng.model_version,
+                    "catalogVectorVersion": sim_eng.catalog_vector_version,
+                    "profileAlgoVersion": USER_SIM_ALGO_VERSION,
+                    "index": idx_stat,
+                }, cache_control="no-store")
+                return
+
             if path in ("/recommend/v3/presets", "/presets"):
                 self._send_json(200, {"presets": SAMPLE_PERSONAS}, cache_control="public, max-age=300")
                 return
@@ -1082,6 +1146,151 @@ def make_http_handler(runtime: EngineRuntime):
                 self._send_json(400, {"error": "INVALID_FEEDBACK_KIND"})
                 return
 
+            user_index_admin_paths = (
+                "/recommend/v3/users/index/upsert", "/users/index/upsert",
+                "/recommend/v3/users/index/batch", "/users/index/batch",
+                "/recommend/v3/users/index/delete", "/users/index/delete",
+                "/recommend/v3/users/index/rebuild", "/users/index/rebuild",
+            )
+            if path in user_index_admin_paths:
+                if not self._check_index_admin():
+                    self._send_json(403, {"error": "INDEX_ADMIN_REQUIRED", "message": "索引维护接口仅限内部账号服务或授权调用"})
+                    return
+                body = self._read_json_body(max_bytes=MAX_USER_SIM_BODY_BYTES)
+                if body is None:
+                    return
+                if not infer_sem.acquire(blocking=False):
+                    self._send_json(503, {"error": "INFERENCE_BUSY", "message": "推理槽位已满，请稍后重试"})
+                    return
+                try:
+                    sim_eng = runtime.user_sim_engine()
+                    ns = str(body.get("namespace") or "default").strip()
+                    if not NAMESPACE_RE.fullmatch(ns) or ns == "presets":
+                        self._send_json(400, {"error": "INVALID_NAMESPACE", "message": "命名空间仅支持字母、数字、下划线和连字符（不能为保留名 presets）"})
+                        return
+
+                    if path in ("/recommend/v3/users/index/upsert", "/users/index/upsert"):
+                        t0 = time.perf_counter()
+                        uid = str(body.get("userId") or "").strip()
+                        if not uid or len(uid) > 128:
+                            self._send_json(400, {"error": "INVALID_USER_ID", "message": "请提供有效的 userId（1–128 字符）"})
+                            return
+                        display_name = str(body.get("displayName") or "").strip()[:128]
+                        # Support delta incremental update directly on an already-indexed user!
+                        has_delta = any(isinstance(body.get(k), list) for k in ("upsert", "upsertSubjectIds", "removeSubjectIds"))
+                        existing = runtime.user_index.get(ns, uid)
+                        delta_meta = None
+                        if has_delta and existing is not None and not any(k in body for k in ("collections", "subjectIds", "profile", "presetId", "username")):
+                            old_prof, old_label = existing
+                            try:
+                                prof, delta_meta = sim_eng.update_profile(
+                                    old_prof,
+                                    upsert=body.get("upsert") if isinstance(body.get("upsert"), list) else None,
+                                    upsert_subject_ids=body.get("upsertSubjectIds") if isinstance(body.get("upsertSubjectIds"), list) else None,
+                                    remove_subject_ids=body.get("removeSubjectIds") if isinstance(body.get("removeSubjectIds"), list) else None,
+                                    now_ts=time.time(),
+                                )
+                            except ValueError as exc:
+                                self._send_json(400, {"error": "INVALID_PROFILE_UPDATE", "message": str(exc)})
+                                return
+                            display_name = display_name or old_label
+                        else:
+                            spec = body
+                            if has_delta and existing is None:
+                                spec = {
+                                    "collections": body.get("upsert") if isinstance(body.get("upsert"), list) else None,
+                                    "subjectIds": body.get("upsertSubjectIds") if isinstance(body.get("upsertSubjectIds"), list) else None,
+                                    "displayName": display_name or uid,
+                                }
+                            err, resolved = self._resolve_user_taste_profile(spec, sim_eng, label_default=display_name or uid)
+                            if err is not None:
+                                code = int(err.pop("status", 400))
+                                self._send_json(code, err)
+                                return
+                            assert resolved is not None
+                            prof, src_meta = resolved
+                            display_name = display_name or str(src_meta.get("displayName") or uid)
+                        runtime.user_index.upsert(ns, uid, prof, display_name=display_name)
+                        runtime.bump_requests()
+                        self._send_json(200, {
+                            "namespace": ns,
+                            "userId": uid,
+                            "displayName": display_name,
+                            "modelVersion": prof.model_version,
+                            "catalogVectorVersion": prof.catalog_vector_version,
+                            "summary": prof.summary_dict(),
+                            "update": delta_meta,
+                            "indexSize": (runtime.user_index.status(sim_eng)["namespaces"].get(ns) or {}).get("count", 0),
+                            "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
+                        })
+                        return
+
+                    if path in ("/recommend/v3/users/index/batch", "/users/index/batch"):
+                        t0 = time.perf_counter()
+                        raw_items = body.get("items")
+                        if not isinstance(raw_items, list) or not raw_items:
+                            self._send_json(400, {"error": "INVALID_BATCH_ITEMS", "message": "请提供非空 items 列表"})
+                            return
+                        entries: List[Tuple[str, UserTasteProfile, str]] = []
+                        failed: List[dict] = []
+                        for pos, item in enumerate(raw_items[:MAX_INDEX_BATCH_ITEMS]):
+                            if not isinstance(item, dict):
+                                failed.append({"index": pos, "error": "INVALID_ITEM"})
+                                continue
+                            uid = str(item.get("userId") or item.get("id") or "").strip()
+                            if not uid or len(uid) > 128:
+                                failed.append({"index": pos, "error": "INVALID_USER_ID"})
+                                continue
+                            err, resolved = self._resolve_user_taste_profile(item, sim_eng, label_default=str(item.get("displayName") or uid))
+                            if err is not None or resolved is None:
+                                failed.append({"index": pos, "userId": uid, "error": (err or {}).get("error", "BUILD_FAILED")})
+                                continue
+                            prof, src_meta = resolved
+                            entries.append((uid, prof, str(item.get("displayName") or src_meta.get("displayName") or uid)))
+                        upserted = runtime.user_index.batch_upsert(ns, entries)
+                        removed = 0
+                        if isinstance(body.get("removeUserIds"), list):
+                            removed = runtime.user_index.delete(ns, [str(x) for x in body["removeUserIds"]])
+                        runtime.bump_requests()
+                        self._send_json(200, {
+                            "namespace": ns,
+                            "upsertedCount": upserted,
+                            "removedCount": removed,
+                            "failedCount": len(failed),
+                            "failed": failed[:20],
+                            "index": runtime.user_index.status(sim_eng),
+                            "latencyMs": round((time.perf_counter() - t0) * 1000.0, 2),
+                        })
+                        return
+
+                    if path in ("/recommend/v3/users/index/delete", "/users/index/delete"):
+                        uids = body.get("userIds")
+                        if not isinstance(uids, list) or not uids:
+                            self._send_json(400, {"error": "INVALID_USER_IDS", "message": "请提供非空 userIds 列表"})
+                            return
+                        removed = runtime.user_index.delete(ns, [str(x) for x in uids])
+                        self._send_json(200, {
+                            "namespace": ns,
+                            "removedCount": removed,
+                            "index": runtime.user_index.status(sim_eng),
+                        })
+                        return
+
+                    if path in ("/recommend/v3/users/index/rebuild", "/users/index/rebuild"):
+                        target_ns = body.get("namespace")
+                        if target_ns is not None and not NAMESPACE_RE.fullmatch(str(target_ns)):
+                            self._send_json(400, {"error": "INVALID_NAMESPACE"})
+                            return
+                        rep = runtime.user_index.rebuild_stale(
+                            sim_eng,
+                            namespace=str(target_ns) if target_ns else None,
+                            include_catalog_drift=bool(body.get("includeCatalogDrift", False)),
+                        )
+                        self._send_json(200, rep)
+                        return
+                finally:
+                    infer_sem.release()
+
             user_sim_paths = (
                 "/recommend/v3/users/profile", "/users/profile",
                 "/recommend/v3/users/profile/update", "/users/profile/update",
@@ -1177,19 +1386,29 @@ def make_http_handler(runtime: EngineRuntime):
                         prof_a, meta_a = res_a
                         prof_b, meta_b = res_b
                         include_exp = bool(body.get("includeExplanation", True))
-                        cmp_out = sim_eng.compare_profiles(
-                            prof_a,
-                            prof_b,
-                            mode=mode,
-                            include_explanation=include_exp,
-                            cover_lookup=runtime.cover_lookup,
-                        )
+                        allow_sem_fb = bool(body.get("allowSemanticFallbackOnVersionMismatch", False))
+                        try:
+                            cmp_out = sim_eng.compare_profiles(
+                                prof_a,
+                                prof_b,
+                                mode=mode,
+                                include_explanation=include_exp,
+                                allow_semantic_fallback_on_version_mismatch=allow_sem_fb,
+                                cover_lookup=runtime.cover_lookup,
+                            )
+                        except ProfileVersionMismatchError as pve:
+                            self._send_json(409, {
+                                "error": "PROFILE_VERSION_MISMATCH",
+                                "message": str(pve),
+                                "details": pve.details,
+                            })
+                            return
                         fb_source = str(body.get("feedbackSource") or "client")
                         if fb_source not in SOURCES:
                             fb_source = "client"
                         cmp_out["similarityFeedbackToken"] = runtime.feedback.issue_similarity(
                             sim_eng.model_version,
-                            mode,
+                            cmp_out["mode"],
                             cmp_out["pairInputMode"],
                             float(cmp_out["score"]),
                             fb_source,
@@ -1209,22 +1428,54 @@ def make_http_handler(runtime: EngineRuntime):
                         if type(req_k) is not int:
                             self._send_json(400, {"error": "INVALID_TOP_K"})
                             return
-                        top_k = max(1, min(30, req_k))
+                        top_k = max(1, min(100, req_k))
 
+                        min_matched = body.get("minMatchedCount", 0)
+                        if type(min_matched) is not int or min_matched < 0:
+                            min_matched = 0
+
+                        # Support querying by indexed userId directly (zero re-encoding!) OR by UserSpec
                         q_spec = body.get("queryUser")
-                        err_q, res_q = self._resolve_user_taste_profile(q_spec, sim_eng, label_default="查询用户")
-                        if err_q is not None:
-                            code = int(err_q.pop("status", 400))
-                            self._send_json(code, {"side": "queryUser", **err_q})
-                            return
-                        assert res_q is not None
-                        q_prof, q_meta = res_q
+                        q_indexed_id = str(body.get("queryUserId") or "").strip()
+                        req_ns = body.get("indexNamespace")
+                        namespaces: List[str] = []
+                        if req_ns is not None:
+                            ns_str = str(req_ns).strip()
+                            if not NAMESPACE_RE.fullmatch(ns_str):
+                                self._send_json(400, {"error": "INVALID_NAMESPACE"})
+                                return
+                            if ns_str != "presets" and not self._check_index_admin():
+                                self._send_json(403, {"error": "INDEX_NAMESPACE_FORBIDDEN", "message": "非公开命名空间检索仅限内部账号服务调用"})
+                                return
+                            namespaces.append(ns_str)
+                        if body.get("includePresets") is True and "presets" not in namespaces:
+                            namespaces.append("presets")
 
-                        index = UserProfileIndex(sim_eng)
+                        if q_indexed_id and namespaces:
+                            hit_q = None
+                            for ns_chk in namespaces:
+                                hit_q = runtime.user_index.get(ns_chk, q_indexed_id)
+                                if hit_q is not None:
+                                    break
+                            if hit_q is None:
+                                self._send_json(404, {"error": "QUERY_USER_NOT_INDEXED", "message": "指定命名空间中未找到该 queryUserId"})
+                                return
+                            q_prof, q_lbl = hit_q
+                            q_meta = {"source": "managed_index", "userId": q_indexed_id, "displayName": q_lbl}
+                        else:
+                            err_q, res_q = self._resolve_user_taste_profile(q_spec, sim_eng, label_default="查询用户")
+                            if err_q is not None:
+                                code = int(err_q.pop("status", 400))
+                                self._send_json(code, {"side": "queryUser", **err_q})
+                                return
+                            assert res_q is not None
+                            q_prof, q_meta = res_q
+
                         skipped_cands = 0
+                        adhoc: List[Tuple[str, UserTasteProfile, str]] = []
                         raw_cands = body.get("candidates")
                         if isinstance(raw_cands, list):
-                            for ci, c_spec in enumerate(raw_cands[:MAX_SIMILAR_CANDIDATES]):
+                            for ci, c_spec in enumerate(raw_cands[:MAX_ADHOC_CANDIDATES]):
                                 if not isinstance(c_spec, dict):
                                     skipped_cands += 1
                                     continue
@@ -1234,30 +1485,38 @@ def make_http_handler(runtime: EngineRuntime):
                                     skipped_cands += 1
                                     continue
                                 c_prof, c_meta = res_c
-                                index.upsert(cid, c_prof, display_name=str(c_spec.get("displayName") or c_meta.get("displayName") or cid))
+                                adhoc.append((cid, c_prof, str(c_spec.get("displayName") or c_meta.get("displayName") or cid)))
 
-                        if body.get("includePresets") is True:
-                            for p in SAMPLE_PERSONAS:
-                                pid = f"preset:{p['id']}"
-                                if pid not in index._profiles:
-                                    p_prof = sim_eng.build_profile(collections=p["collections"], now_ts=time.time())
-                                    index.upsert(pid, p_prof, display_name=p["label"])
-
-                        if index.size() == 0:
-                            self._send_json(422, {"error": "EMPTY_CANDIDATES", "message": "没有可用的候选用户画像（请提供 candidates 或设置 includePresets=true）"})
+                        if not namespaces and not adhoc:
+                            self._send_json(422, {"error": "EMPTY_CANDIDATES", "message": "没有可用的候选用户画像（请提供 indexNamespace、candidates 或设置 includePresets=true）"})
                             return
 
                         excl_raw = body.get("excludeIds")
                         excl_ids = {str(x) for x in excl_raw} if isinstance(excl_raw, list) else set()
+                        if q_indexed_id:
+                            excl_ids.add(q_indexed_id)
                         include_exp = bool(body.get("includeExplanations", True))
-                        matches, meta = index.query(
-                            q_prof,
-                            top_k=top_k,
-                            mode=mode,
-                            exclude_ids=excl_ids,
-                            include_explanations=include_exp,
-                            cover_lookup=runtime.cover_lookup,
-                        )
+                        try:
+                            matches, meta = runtime.user_index.query(
+                                q_prof,
+                                sim_eng,
+                                namespaces=namespaces,
+                                top_k=top_k,
+                                mode=mode,
+                                exclude_ids=excl_ids,
+                                min_matched_count=min_matched,
+                                include_explanations=include_exp,
+                                adhoc_candidates=adhoc,
+                                cover_lookup=runtime.cover_lookup,
+                            )
+                        except ProfileVersionMismatchError as pve:
+                            self._send_json(409, {
+                                "error": "PROFILE_VERSION_MISMATCH",
+                                "message": str(pve),
+                                "details": pve.details,
+                            })
+                            return
+
                         fb_source = str(body.get("feedbackSource") or "client")
                         if fb_source not in SOURCES:
                             fb_source = "client"
@@ -1484,10 +1743,12 @@ def main() -> None:
     parser.add_argument("--cover-db", type=Path, default=Path("/srv/fanji-images/state/cover-cache.sqlite3"))
     parser.add_argument("--proxy-url", type=str, default="")
     parser.add_argument("--proxy-key-file", type=Path, default=None)
+    parser.add_argument("--index-admin-key-file", type=Path, default=None)
     parser.add_argument("--watch-interval", type=int, default=60)
     args = parser.parse_args()
 
     proxy_key = args.proxy_key_file.read_text(encoding="utf-8").strip() if (args.proxy_key_file and args.proxy_key_file.exists()) else ""
+    index_admin_key = args.index_admin_key_file.read_text(encoding="utf-8").strip() if (args.index_admin_key_file and args.index_admin_key_file.exists()) else ""
     runtime = EngineRuntime(
         catalog_dir=args.catalog_dir,
         state_dir=args.state_dir,
@@ -1495,6 +1756,7 @@ def main() -> None:
         cover_db_path=args.cover_db if args.cover_db.exists() else None,
         proxy_url=args.proxy_url,
         proxy_key=proxy_key,
+        index_admin_key=index_admin_key,
     )
 
     stop_evt = threading.Event()
