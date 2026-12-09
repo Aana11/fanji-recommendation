@@ -42,6 +42,14 @@ Fanji Recommendation Core 3.0 operates on a **Local GPU Training + Autonomous Se
   The catalog, model pack and rollback links remain reusable. Existing Lab routes and the separate legacy recall endpoints
   remain compatible. Verify the cold route, continuations, and the matching Pareto result before shipping the app.
 
+## Anonymous evaluation
+
+- `/recommend` and `/compare` issue signed per-card tokens with the model that generated the result, the algorithm, work ID and source. Similar results opt in with `feedbackSource=client|web`. Tokens last seven days and remain valid across service restarts and model swaps. Keep the serving state directory across deployments and rollbacks.
+- Both interfaces POST `/recommend/v3/feedback`. `card_vote` takes `feedbackToken` and `vote` (`very_accurate`, `interested`, `neutral`, `not_interested`). `card_status` takes `feedbackTokens` and returns selected values keyed by array index. Repeating an unchanged vote preserves the original row and timestamp. Changing it updates the same row. Each newly generated card is a new assessment opportunity.
+- Use `/recommend/v3/feedback/stats` for public aggregate counts by source, algorithm and model. For periodic research query `card_feedback_v2` in a restricted copy of `feedback.sqlite3`. Select `model_version, algorithm, subject_id, source, vote, generated_at, created_at, updated_at` and filter by `updated_at` for incremental review. The current row is the latest judgment for that presentation. Evaluate `blind_votes` independently. Blind assignment stays in memory and is revealed after the first vote for each round. Exclude the legacy `card_feedback` table and `feedback_metadata` from research exports.
+- The App ranks at most 600 explicitly shared non-private interactions and checks the entire local collection at display time. The service excludes every valid received collection entry, including entries beyond the inference cap. The Web proxy scans the public collection under a time and page budget. If it reports an incomplete scan, the serving service returns a retryable error. Side-by-side algorithms intentionally retain cross-column overlaps for Jaccard comparison.
+- Roll out the compatible public-collection proxy first, then the domestic serving code and Web assets together. Check cold start, continuation catalog, feedback update and source counts against the existing model pack before enabling the new client.
+
 ## 2. Periodic Retraining on Local RTX 5070 (Recommended Monthly / Quarterly)
 
 1. **Pull audited anonymous shards ONLY** (never copy `collector_state.sqlite3` or `local_anon_salt.txt`):

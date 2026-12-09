@@ -367,7 +367,7 @@ code {
   padding: 4px 8px; border-radius: 7px; cursor: pointer; transition: all 0.12s;
 }
 .vote-btn:hover { border-color: var(--orange); color: var(--orange-hover); }
-.vote-btn.voted { background: var(--orange-soft); border-color: var(--orange); color: var(--orange-ink); }
+.vote-btn[aria-pressed="true"] { background: var(--orange-soft); border-color: var(--orange); color: var(--orange-ink); }
 
 /* Side-by-side & Blind Compare */
 .compare-grid {
@@ -512,3 +512,6 @@ code {
   .header-inner { flex-direction: column; align-items: flex-start; }
   .tab-bar { top: 0; }
 }
+
+.feedback-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }

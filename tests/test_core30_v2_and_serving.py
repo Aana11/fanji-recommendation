@@ -21,12 +21,14 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import scipy.sparse as sp
 
 from fanji_rec.catalog import Catalog, SubjectMeta
-from fanji_rec.collector import anonymize_user_id, cmd_audit_boundary, init_db
+from fanji_rec.collector import TokenBucket, anonymize_user_id, cmd_audit_boundary, init_db
 from fanji_rec.constants import DIMENSION, PACK_FORMAT_V2
 from fanji_rec.models.trainers import ALSPlusModel, EDLAEModel, MultVAEPlusModel
 from fanji_rec.pack import (
@@ -38,6 +40,7 @@ from fanji_rec.pack import (
 )
 from fanji_rec.pipeline import build_versioned_dataset_snapshot
 from fanji_rec.serving import ctl
+from fanji_rec.serving.bgm_proxy import fetch_public_user_collections
 from fanji_rec.serving.server import EngineRuntime, make_http_handler
 
 
@@ -286,7 +289,19 @@ class TestCore30V2AndServing(unittest.TestCase):
             st, _, cmp_res = req_json("POST", "/recommend/v3/compare", {"collections": cols, "topK": 10})
             self.assertEqual(st, 200)
             self.assertEqual(set(cmp_res["results"].keys()), set(SUPPORTED_ALGORITHMS))
-            self.assertEqual(rec["items"], cmp_res["results"]["pareto"]["items"])
+            self.assertEqual(
+                [{k: v for k, v in card.items() if k != "feedbackToken"} for card in rec["items"]],
+                [{k: v for k, v in card.items() if k != "feedbackToken"}
+                 for card in cmp_res["results"]["pareto"]["items"]],
+            )
+            collected = {row["subjectId"] for row in cols}
+            for result in cmp_res["results"].values():
+                ids = [card["subjectId"] for card in result["items"]]
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertFalse(collected.intersection(ids))
+            client_token = rec["items"][0]["feedbackToken"]
+            web_token = cmp_res["results"]["pareto"]["items"][0]["feedbackToken"]
+            self.assertNotEqual(client_token, web_token)
             with self.assertRaises(urllib.error.HTTPError) as legacy_empty:
                 req_json("POST", "/recommend/v3/recommend", {"collections": []})
             self.assertEqual(legacy_empty.exception.code, 422)
@@ -297,6 +312,13 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertTrue(cold["userProfile"]["coldStart"])
             self.assertEqual(cold["userProfile"]["matchedAnimeCount"], 0)
             self.assertEqual(len(cold["items"]), 20)
+            overflow = cold["items"][0]["subjectId"]
+            excess = [{"subjectId": 900000 + i, "status": 2} for i in range(600)]
+            excess.append({"subjectId": overflow, "status": 1})
+            _, _, filtered = req_json("POST", "/recommend/v3/recommend",
+                                      {"collections": excess, "allowColdStart": True})
+            self.assertTrue(filtered["userProfile"]["coldStart"])
+            self.assertNotIn(overflow, [card["subjectId"] for card in filtered["items"]])
             st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
             self.assertEqual(st, 200)
             self.assertEqual([card["subjectId"] for card in continuation["items"]], [149])
@@ -311,10 +333,17 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertTrue(fb["recorded"])
             self.assertIn("revealed", fb)
             self.assertEqual(fb["stats"]["totalBlindVotes"], 1)
+            _, _, repeat_blind = req_json("POST", "/recommend/v3/feedback",
+                                          {"kind": "blind_vote", "blindToken": blind["blindToken"], "winner": "b"})
+            self.assertEqual(repeat_blind["stats"]["totalBlindVotes"], 1)
+            self.assertNotIn("feedbackToken", blind["listA"][0])
 
             st, _, sim = req_json("GET", "/recommend/v3/similar?subjectId=105&topK=6")
             self.assertEqual(st, 200)
             self.assertEqual(len(sim["items"]), 6)
+            _, _, sim_web = req_json("GET", "/recommend/v3/similar?subjectId=105&mode=cf&topK=6&feedbackSource=web")
+            similar_claim = runtime.feedback.verify(sim_web["items"][0]["feedbackToken"])
+            self.assertEqual(similar_claim[1:5], ("core30-test-v1", "similar_cf", sim_web["items"][0]["subjectId"], "web"))
 
             # Live hot-reload test when catalog directory updates in place!
             sids_v2 = self.sids_v1 + [5099]
@@ -342,9 +371,51 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertEqual(updated["modelVersion"], "core30-test-next")
             self.assertEqual(updated["catalogVectorVersion"], 3003)
             self.assertEqual(rec["modelVersion"], "core30-test-v1")
+
+            # Old cards retain their generating model across hot reload and opening the database again.
+            runtime.feedback = type(runtime.feedback)(runtime.state_dir / "feedback.sqlite3")
+            path = "/recommend/v3/feedback"
+            for token, vote in ((client_token, "very_accurate"), (client_token, "very_accurate"),
+                                (client_token, "neutral"), (web_token, "interested")):
+                _, _, result = req_json("POST", path, {"kind": "card_vote", "feedbackToken": token, "vote": vote})
+                self.assertEqual(result, {"vote": vote})
+            _, _, selected = req_json("POST", path, {"kind": "card_status", "feedbackTokens": [client_token, web_token]})
+            self.assertEqual(selected["votes"], {"0": "neutral", "1": "interested"})
+            _, _, stats = req_json("GET", path + "/stats")
+            self.assertEqual(stats["totalCardVotes"], 2)
+            self.assertEqual(stats["totalBlindVotes"], 1)
+            self.assertEqual(stats["cardBySource"]["client"]["pareto"]["neutral"], 1)
+            self.assertEqual(stats["cardBySource"]["web"]["pareto"]["interested"], 1)
+            self.assertEqual(stats["cardBySource"]["all"]["pareto"]["very_accurate"], 0)
+            self.assertEqual({row["modelVersion"] for row in stats["cardByModel"]}, {"core30-test-v1"})
+            with self.assertRaises(urllib.error.HTTPError) as bad_token:
+                req_json("POST", path, {"kind": "card_vote", "feedbackToken": "invalid.token", "vote": "neutral"})
+            self.assertEqual(bad_token.exception.code, 400)
+            bad_token.exception.close()
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_public_proxy_reads_beyond_the_model_cap_and_omits_private_rows(self) -> None:
+        def upstream(url, _limiter, **_options):
+            offset = parse_qs(urlsplit(url).query).get("offset")
+            if offset is None:
+                return 200, b'{"nickname":"fixture"}'
+            start = int(offset[0])
+            items = [{"subject_id": i + 1, "type": 2, "private": i == 3}
+                     for i in range(start, min(start + 100, 702))]
+            return 200, json.dumps({"total": 702, "data": items}).encode()
+
+        limiter = TokenBucket(rate_per_sec=6)
+        with patch("fanji_rec.serving.bgm_proxy.http_get_polite", side_effect=upstream):
+            code, complete = fetch_public_user_collections("fixture", limiter)
+            self.assertEqual(code, 200)
+            self.assertFalse(complete["truncated"])
+            self.assertEqual(complete["fetchedCount"], 701)
+            self.assertEqual(complete["collections"][-1]["subjectId"], 702)
+            self.assertNotIn(4, {item["subjectId"] for item in complete["collections"]})
+            _, partial = fetch_public_user_collections("fixture", limiter, max_pages=6)
+            self.assertTrue(partial["truncated"])
 
     def test_collector_jsonl_gz_roundtrip_and_boundary_audit(self) -> None:
         cdir = self.tmp / "collector"

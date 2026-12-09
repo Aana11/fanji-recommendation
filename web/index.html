@@ -103,10 +103,11 @@
           </div>
           <div class="privacy-note">
             <span class="lock-icon" aria-hidden="true">🔒</span>
-            仅读取公开收藏用于当次内存推理，不存储用户名、IP 或收藏明细
+            公开收藏只用于当次推理。主动评价将匿名记录作品、模型、算法和选项。
           </div>
         </div>
       </form>
+      <span class="sr-only" role="status" id="feedback-live"></span>
       <div id="error-banner" class="alert-banner hidden" role="alert"></div>
       <div id="user-profile-bar" class="profile-bar hidden"></div>
     </section>
@@ -213,8 +214,22 @@
       </div>
 
       <div class="section-card">
-        <h3>公开匿名评测统计（盲测胜率 &amp; 卡片反馈）</h3>
+        <div class="section-head">
+          <div>
+            <h3>匿名卡片反馈</h3>
+            <p class="muted">每张推荐卡片计入最后一次评价。</p>
+          </div>
+          <select class="select-input" id="feedback-source" aria-label="卡片反馈来源">
+            <option value="all">全部来源</option>
+            <option value="client">番迹客户端</option>
+            <option value="web">网页实验室</option>
+          </select>
+        </div>
         <div id="feedback-scoreboard" class="scoreboard-grid"></div>
+      </div>
+      <div class="section-card">
+        <h3>双盲评测统计</h3>
+        <div id="blind-scoreboard" class="scoreboard-grid"></div>
       </div>
     </section>
 
@@ -318,7 +333,7 @@
             <h4>显式披露的研究局限与边界</h4>
             <ul class="clean-list">
               <li><strong>许可证边界</strong>：本仓库代码与正式发布的 <code>core30-v3.0.0-fresh202612</code> 模型均基于 100% 自维护公开交互构建（Apache 2.0）；历史对照集 <code>bangumi15M</code> 因再分发许可不明，绝不随仓库或模型分发。</li>
-              <li><strong>时间口径</strong>：Bangumi API 的 <code>updated_at</code> 为最后编辑时间而非首次观看时间；超高活跃用户按最近 400 条分页截断。</li>
+              <li><strong>时间口径</strong>：Bangumi API 的 <code>updated_at</code> 为最后编辑时间而非首次观看时间；模型使用最近至多 600 条公开收藏，排除候选时使用读取到的全部公开收藏。</li>
               <li><strong>离线与线上差异</strong>：离线收藏命中率不能完全等同于真实首屏观感与点击满意度，这也是本公开实验室设置双盲 A/B 测评与卡片反馈的核心意义。</li>
             </ul>
           </div>
@@ -347,7 +362,7 @@
             <ul class="clean-list">
               <li>Nginx 独立限流区与推理节点内存滑动窗口双重限流（推理 30 req/min/IP，查询 120 req/min/IP）。</li>
               <li>服务端固定 4 并发推理槽，满载快速返回 <code>503</code>，不堆积队列、不影响同机现网服务。</li>
-              <li>请求正文上限 64 KiB，单次在线拉取上限 4 页（400 部公开动画），防恶意大图拖垮带宽。</li>
+              <li>请求正文上限 64 KiB。公开收藏超出读取预算时提示重试，避免用不完整的收藏排除候选。</li>
             </ul>
           </div>
           <div>

@@ -27,9 +27,10 @@ Weekly incremental fetches use Bangumi v0 `updated_at DESC` early-stopping (`see
 
 ## 4. Public Web Lab Privacy Controls
 
-- When a visitor enters a Bangumi username/UID in the Web Recommendation Lab, the overseas proxy fetches public anime collections in RAM (3-minute bounded LRU cache, max 64 entries, zero disk writes).
+- When a visitor enters a Bangumi username/UID in the Web Recommendation Lab, the overseas proxy fetches public anime collections in RAM (3-minute bounded LRU cache, max 64 profiles and 20,000 collection rows, zero disk writes).
 - Both Nginx and the Python serving daemon disable access logging on inference endpoints and strip `Cookie`, `Authorization`, `X-Forwarded-For`, and `X-Real-IP`.
-- Anonymous feedback votes (`feedback.sqlite3`) store ONLY `(model_version, algorithm, subject_id, vote, created_at)` or `(model_version, algo_a, algo_b, winner, created_at)` — zero usernames, zero IPs, zero user histories.
+- Explicit anonymous assessments record the recommended work ID, the model version and algorithm that produced the card, the source (app or web), the selected rating, and timestamps. An independent random ID per rendered recommendation lets the same card show and replace its vote for seven days. The evaluation database stores no account, installation or browser ID, IP address, collection history, or click and exposure events.
+- A private collection never becomes app inference or feedback input. The app compares cards against the full local collection. Web input obtained through Bangumi's public proxy excludes private records. Blind comparisons are kept in a separate table. Legacy Web card votes have different semantics and remain outside the new counts.
 
 ## 5. Third-Party Data & Model License Matrix
 

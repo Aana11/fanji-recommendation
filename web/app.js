@@ -5,6 +5,12 @@ const urlParams = new URLSearchParams(window.location.search);
 const API_BASE = (urlParams.get("api") || "https://snapshot.junmeng.work").replace(/\/$/, "");
 const API = (path) => `${API_BASE}/recommend/v3${path}`;
 
+const CARD_FEEDBACK = {
+  very_accurate: "非常精准", interested: "感兴趣", neutral: "无感", not_interested: "不感兴趣",
+};
+
+const CARD_FEEDBACK_ICONS = { very_accurate: "✦", interested: "♡", neutral: "⊖", not_interested: "⊗" };
+
 const state = {
   activeTab: "lab",
   activeAlgo: "pareto",
@@ -17,7 +23,9 @@ const state = {
   simMode: "hybrid",
   simSubjectId: null,
   statusData: null,
-  votedCards: new Set(),
+  cardVotes: new Map(),
+  pendingVotes: new Set(),
+  feedbackStats: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -102,7 +110,7 @@ function renderCover(card, rank) {
     </div>`;
 }
 
-function renderAnimeCard(card, rank, algoId, opts = {}) {
+function renderAnimeCard(card, rank, opts = {}) {
   const exp = card.explanation || null;
   const sim = card.similarity || null;
   const badges = [];
@@ -154,23 +162,18 @@ function renderAnimeCard(card, rank, algoId, opts = {}) {
       </div>`;
   }
 
-  const voteKey = `${algoId}:${card.subjectId}`;
-  const voted = state.votedCards.has(voteKey);
+  const token = card.feedbackToken;
   const footerHtml = opts.hideActions
     ? `<div class="card-footer">
          <a class="btn btn-ghost btn-sm" href="${esc(card.bgmUrl)}" target="_blank" rel="noopener">Bangumi 条目 ↗</a>
          <span class="muted" style="font-size:12px;">ID ${card.subjectId}</span>
        </div>`
     : `<div class="card-footer">
-         <div class="vote-group">
-           ${
-             algoId
-               ? `<button class="vote-btn ${voted ? "voted" : ""}" data-vote="like" data-algo="${algoId}" data-sid="${card.subjectId}">👍 精准</button>
-                  <button class="vote-btn" data-vote="dislike" data-algo="${algoId}" data-sid="${card.subjectId}">👎 不喜欢</button>
-                  <button class="vote-btn" data-vote="seen" data-algo="${algoId}" data-sid="${card.subjectId}">✓ 看过</button>`
-               : ""
-           }
-         </div>
+         ${token ? `<div class="vote-group" data-feedback-token="${esc(token)}" role="group" aria-label="评价推荐质量">
+           ${Object.entries(CARD_FEEDBACK).map(([vote, label]) =>
+             `<button type="button" class="vote-btn" data-vote="${vote}" aria-pressed="false"><span aria-hidden="true">${CARD_FEEDBACK_ICONS[vote]}</span> ${label}</button>`
+           ).join("")}
+         </div>` : ""}
          <div style="display:flex;gap:6px;align-items:center;">
            <button class="vote-btn" data-jump-similar="${card.subjectId}">查相似</button>
            <a class="vote-btn" href="${esc(card.bgmUrl)}" target="_blank" rel="noopener">BGM ↗</a>
@@ -201,28 +204,63 @@ function renderAnimeCard(card, rank, algoId, opts = {}) {
     </article>`;
 }
 
-function bindCardInteractions(root) {
-  root.querySelectorAll("[data-vote]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const vote = btn.dataset.vote;
-      const algo = btn.dataset.algo;
-      const sid = Number(btn.dataset.sid);
-      btn.disabled = true;
-      try {
-        const res = await apiJson("/feedback", {
-          method: "POST",
-          body: JSON.stringify({ kind: "card_vote", algorithm: algo, subjectId: sid, vote }),
-        });
-        state.votedCards.add(`${algo}:${sid}`);
-        btn.classList.add("voted");
-        btn.textContent = "已反馈 ✓";
-        if (res.stats) renderScoreboard(res.stats);
-      } catch (err) {
-        showError(`反馈提交失败：${err.message}`);
-        btn.disabled = false;
-      }
+function updateFeedbackButtons() {
+  document.querySelectorAll("[data-feedback-token]").forEach((group) => {
+    const token = group.dataset.feedbackToken;
+    group.querySelectorAll("[data-vote]").forEach((btn) => {
+      btn.disabled = state.pendingVotes.has(token);
+      btn.setAttribute("aria-pressed", String(state.cardVotes.get(token) === btn.dataset.vote));
     });
   });
+}
+
+async function restoreCardFeedback(data) {
+  const tokens = Object.values(data.results).flatMap((result) => result.items.map((card) => card.feedbackToken)).filter(Boolean);
+  if (!tokens.length) return;
+  try {
+    const { votes } = await apiJson("/feedback", {
+      method: "POST", body: JSON.stringify({ kind: "card_status", feedbackTokens: tokens }),
+    });
+    if (state.compareData !== data) return;
+    Object.entries(votes).forEach(([index, vote]) => {
+      const token = tokens[index];
+      if (token && !state.pendingVotes.has(token) && !state.cardVotes.has(token)) state.cardVotes.set(token, vote);
+    });
+    updateFeedbackButtons();
+  } catch {
+    // Cached cards remain readable when the feedback query fails.
+  }
+}
+
+function bindCardInteractions(root) {
+  root.querySelectorAll("[data-feedback-token]").forEach((group) => {
+    const token = group.dataset.feedbackToken;
+    group.querySelectorAll("[data-vote]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const vote = btn.dataset.vote;
+        if (state.pendingVotes.has(token) || state.cardVotes.get(token) === vote) return;
+        const result = state.compareData;
+        state.pendingVotes.add(token);
+        updateFeedbackButtons();
+        showError("");
+        try {
+          const reply = await apiJson("/feedback", {
+            method: "POST", body: JSON.stringify({ kind: "card_vote", feedbackToken: token, vote }),
+          });
+          if (state.compareData === result) {
+            state.cardVotes.set(token, reply.vote);
+            $("feedback-live").textContent = `已提交：${CARD_FEEDBACK[reply.vote]}`;
+          }
+        } catch (err) {
+          if (state.compareData === result) showError(`反馈提交失败：${err.message}`);
+        } finally {
+          state.pendingVotes.delete(token);
+          updateFeedbackButtons();
+        }
+      });
+    });
+  });
+  updateFeedbackButtons();
   root.querySelectorAll("[data-jump-similar]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sid = Number(btn.dataset.jumpSimilar);
@@ -245,7 +283,7 @@ function renderProfileBar(profile, totalLatencyMs) {
   bar.innerHTML = `
     <div>
       <strong>${esc(profile.displayName || "当前用户")}</strong>
-      <span class="muted"> · 匹配 ${profile.matchedAnimeCount} 部非 NSFW 动画${profile.truncated ? `（取最近 ${profile.fetchedCount}/${profile.totalAnimeOnBangumi} 部）` : ""} · ${tierMap[profile.activityTier] || ""} · ${profile.tasteClusters || 0} 个兴趣簇 · 6 算法总耗时 <strong>${totalLatencyMs} ms</strong></span>
+      <span class="muted"> · 匹配 ${profile.matchedAnimeCount} 部非 NSFW 动画${profile.fetchedCount > profile.matchedAnimeCount && profile.totalAnimeOnBangumi ? `（已核查 ${profile.fetchedCount} 部公开收藏）` : ""} · ${tierMap[profile.activityTier] || ""} · ${profile.tasteClusters || 0} 个兴趣簇 · 6 算法总耗时 <strong>${totalLatencyMs} ms</strong></span>
       ${statusStr ? `<div class="muted" style="font-size:12px;margin-top:2px;">收藏构成：${esc(statusStr)}</div>` : ""}
     </div>
     <div class="profile-tags">
@@ -275,7 +313,7 @@ function renderLabResults() {
   if (!state.compareMode) {
     cmpWrap.classList.add("hidden");
     overlapStrip.classList.add("hidden");
-    singleGrid.innerHTML = leftRes.items.map((c, i) => renderAnimeCard(c, i + 1, leftAlgo)).join("");
+    singleGrid.innerHTML = leftRes.items.map((c, i) => renderAnimeCard(c, i + 1)).join("");
     singleGrid.classList.remove("hidden");
     bindCardInteractions(singleGrid);
   } else {
@@ -288,8 +326,8 @@ function renderLabResults() {
 
     $("compare-left-head").innerHTML = `<span>${esc(ALGO_META[leftAlgo].name)}</span><span class="muted" style="font-size:12px;">${leftRes.latencyMs} ms · 新作 ${leftRes.zeroShotNewCount} · 长尾 ${leftRes.nicheCount}</span>`;
     $("compare-right-head").innerHTML = `<span>${esc(ALGO_META[rightAlgo].name)}</span><span class="muted" style="font-size:12px;">${rightRes.latencyMs} ms · 新作 ${rightRes.zeroShotNewCount} · 长尾 ${rightRes.nicheCount}</span>`;
-    $("compare-left-list").innerHTML = leftRes.items.map((c, i) => renderAnimeCard(c, i + 1, leftAlgo)).join("");
-    $("compare-right-list").innerHTML = rightRes.items.map((c, i) => renderAnimeCard(c, i + 1, rightAlgo)).join("");
+    $("compare-left-list").innerHTML = leftRes.items.map((c, i) => renderAnimeCard(c, i + 1)).join("");
+    $("compare-right-list").innerHTML = rightRes.items.map((c, i) => renderAnimeCard(c, i + 1)).join("");
     cmpWrap.classList.remove("hidden");
     bindCardInteractions(cmpWrap);
   }
@@ -310,6 +348,8 @@ async function runCompare(payload) {
       body: JSON.stringify({ ...payload, topK: 20 }),
     });
     state.compareData = data;
+    state.cardVotes.clear();
+    restoreCardFeedback(data);
     renderProfileBar(data.userProfile, data.totalLatencyMs);
     renderLabResults();
   } catch (err) {
@@ -342,8 +382,8 @@ async function startBlindTest() {
     renderProfileBar(data.userProfile, "盲测");
     $("blind-head-a").textContent = "方案 A（隐藏算法名称）";
     $("blind-head-b").textContent = "方案 B（隐藏算法名称）";
-    $("blind-list-a").innerHTML = data.listA.map((c, i) => renderAnimeCard(c, i + 1, null, { hideExplain: true, hideActions: true })).join("");
-    $("blind-list-b").innerHTML = data.listB.map((c, i) => renderAnimeCard(c, i + 1, null, { hideExplain: true, hideActions: true })).join("");
+    $("blind-list-a").innerHTML = data.listA.map((c, i) => renderAnimeCard(c, i + 1, { hideExplain: true, hideActions: true })).join("");
+    $("blind-list-b").innerHTML = data.listB.map((c, i) => renderAnimeCard(c, i + 1, { hideExplain: true, hideActions: true })).join("");
     $("blind-vote-bar").classList.remove("hidden");
     $("blind-vote-bar").querySelectorAll("button").forEach((b) => (b.disabled = false));
     $("blind-stage").classList.remove("hidden");
@@ -379,23 +419,38 @@ async function submitBlindVote(winner) {
   }
 }
 
-function renderScoreboard(stats) {
-  const grid = $("feedback-scoreboard");
-  if (!stats || !stats.byAlgorithm) return;
-  grid.innerHTML = Object.entries(ALGO_META)
-    .map(([id, m]) => {
-      const s = stats.byAlgorithm[id] || {};
-      const blindTotal = (s.blindWins || 0) + (s.blindLosses || 0) + (s.blindTies || 0);
-      const winRate = blindTotal > 0 ? `${Math.round(((s.blindWins || 0) / blindTotal) * 100)}%` : "暂无投票";
-      return `
-        <div class="stat-box">
-          <div class="stat-box-title">${esc(m.name)}</div>
-          <div class="stat-box-val">${winRate}</div>
-          <div class="stat-box-sub">盲测 ${s.blindWins || 0} 胜 / ${s.blindLosses || 0} 负 / ${s.blindTies || 0} 平</div>
-          <div class="stat-box-sub">卡片反馈 👍 ${s.like || 0} · 👎 ${s.dislike || 0} · ✓ ${s.seen || 0}</div>
-        </div>`;
-    })
-    .join("");
+function renderScoreboard(stats = state.feedbackStats) {
+  if (!stats?.cardBySource || !stats?.blindByAlgorithm) return;
+  state.feedbackStats = stats;
+  const source = $("feedback-source").value;
+  const labels = { ...Object.fromEntries(Object.entries(ALGO_META).map(([id, meta]) => [id, meta.name])),
+    similar_hybrid: "相似作品 · 融合", similar_cf: "相似作品 · 协同", similar_semantic: "相似作品 · 语义" };
+  $("feedback-scoreboard").innerHTML = Object.entries(stats.cardBySource[source])
+    .map(([id, counts]) => {
+      const values = Object.entries(CARD_FEEDBACK).map(([vote, label]) => `<span>${label} <strong>${counts[vote]}</strong></span>`);
+      return `<div class="stat-box">
+        <div class="stat-box-title">${esc(labels[id] || id)}</div>
+        <div class="feedback-counts">${values.join("")}</div>
+      </div>`;
+    }).join("");
+  $("blind-scoreboard").innerHTML = Object.entries(ALGO_META)
+    .map(([id, meta]) => {
+      const { wins, losses, ties } = stats.blindByAlgorithm[id];
+      const total = wins + losses + ties;
+      const winRate = total ? `${Math.round(100 * wins / total)}%` : "暂无投票";
+      return `<div class="stat-box">
+        <div class="stat-box-title">${esc(meta.name)}</div><div class="stat-box-val">${winRate}</div>
+        <div class="stat-box-sub">${wins} 胜 / ${losses} 负 / ${ties} 平</div>
+      </div>`;
+    }).join("");
+}
+
+async function loadScoreboard() {
+  try {
+    renderScoreboard(await apiJson("/feedback/stats"));
+  } catch (err) {
+    if (state.activeTab === "blind") showError(`评测统计加载失败：${err.message}`);
+  }
 }
 
 async function loadSimilarAnime(subjectId) {
@@ -406,7 +461,7 @@ async function loadSimilarAnime(subjectId) {
   $("sim-loading").classList.remove("hidden");
   showError("");
   try {
-    const data = await apiJson(`/similar?subjectId=${encodeURIComponent(subjectId)}&mode=${encodeURIComponent(state.simMode)}&topK=16`);
+    const data = await apiJson(`/similar?subjectId=${encodeURIComponent(subjectId)}&mode=${encodeURIComponent(state.simMode)}&topK=16&feedbackSource=web`);
     const q = data.query;
     $("sim-query-card").innerHTML = `
       <div class="card-top">
@@ -429,7 +484,7 @@ async function loadSimilarAnime(subjectId) {
       </div>`;
     $("sim-query-card").classList.remove("hidden");
     const grid = $("sim-results-grid");
-    grid.innerHTML = data.items.map((c, i) => renderAnimeCard(c, i + 1, null)).join("");
+    grid.innerHTML = data.items.map((c, i) => renderAnimeCard(c, i + 1)).join("");
     grid.classList.remove("hidden");
     bindCardInteractions(grid);
   } catch (err) {
@@ -615,6 +670,7 @@ async function loadPresets() {
 }
 
 function switchTab(tabId) {
+  if (tabId === "blind") loadScoreboard();
   state.activeTab = tabId;
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tabId}`));
@@ -658,6 +714,7 @@ function init() {
     renderLabResults();
   });
 
+  $("feedback-source").addEventListener("change", () => renderScoreboard());
   $("btn-start-blind").addEventListener("click", startBlindTest);
   $("blind-vote-bar").querySelectorAll("[data-blind-vote]").forEach((btn) => {
     btn.addEventListener("click", () => submitBlindVote(btn.dataset.blindVote));

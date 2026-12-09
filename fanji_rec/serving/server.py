@@ -6,21 +6,20 @@ Architecture & Privacy Guarantees:
     catalog updates asynchronously OR the active Core30ModelPack symlink flips!
   - Atomic rollback support via `previous` symlink and `fanji_rec.serving.ctl`.
   - Strict privacy: NEVER logs or persists Bangumi usernames, IP addresses, or user
-    collection histories. Only aggregate anonymous feedback votes are stored in SQLite.
+    collection histories. Only explicit anonymous evaluations are stored in SQLite.
   - Strict resource controls: bounded concurrency slots (503 on saturation), per-IP
     sliding-window rate limits (hashed key in RAM), 64 KiB request body cap, CORS allowlist.
 """
 from __future__ import annotations
 
 import argparse
-import base64
 import gzip
 import hashlib
-import hmac
 import json
 import math
 import os
 import random
+import secrets
 import re
 import signal
 import sqlite3
@@ -29,8 +28,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import closing
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -40,6 +40,7 @@ import numpy as np
 from ..catalog import Catalog, SubjectMeta
 from ..constants import DEFAULT_USER_AGENT, STATUS_LABELS
 from ..pack import Core30ServingEngine, SUPPORTED_ALGORITHMS
+from .feedback import CARD_VOTES, SOURCES, FeedbackStore
 
 MAX_BODY_BYTES = 65536
 MAX_CONCURRENT_INFERENCE = 4
@@ -246,95 +247,12 @@ class CoverLookup:
             return {}
 
 
-class FeedbackStore:
-    """Strictly anonymous feedback & blind-test vote ledger (zero usernames, zero IPs, zero histories)."""
-
-    def __init__(self, db_path: Path):
-        self.db_path = db_path
-        self._lock = threading.Lock()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
-            db.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS card_feedback (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    model_version TEXT NOT NULL,
-                    algorithm TEXT NOT NULL,
-                    subject_id INTEGER NOT NULL,
-                    vote TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS blind_votes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    model_version TEXT NOT NULL,
-                    algo_a TEXT NOT NULL,
-                    algo_b TEXT NOT NULL,
-                    winner TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
-                );
-                """
-            )
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        return conn
-
-    def record_card_vote(self, model_version: str, algorithm: str, subject_id: int, vote: str) -> None:
-        with self._lock, self._connect() as db:
-            db.execute(
-                "INSERT INTO card_feedback(model_version, algorithm, subject_id, vote, created_at) VALUES(?,?,?,?,?)",
-                (model_version, algorithm, int(subject_id), vote, int(time.time())),
-            )
-
-    def record_blind_vote(self, model_version: str, algo_a: str, algo_b: str, winner: str) -> None:
-        with self._lock, self._connect() as db:
-            db.execute(
-                "INSERT INTO blind_votes(model_version, algo_a, algo_b, winner, created_at) VALUES(?,?,?,?,?)",
-                (model_version, algo_a, algo_b, winner, int(time.time())),
-            )
-
-    def stats(self) -> dict:
-        with self._lock, self._connect() as db:
-            card_rows = db.execute(
-                "SELECT algorithm, vote, COUNT(*) FROM card_feedback GROUP BY algorithm, vote"
-            ).fetchall()
-            blind_rows = db.execute(
-                "SELECT algo_a, algo_b, winner, COUNT(*) FROM blind_votes GROUP BY algo_a, algo_b, winner"
-            ).fetchall()
-            total_card = int(db.execute("SELECT COUNT(*) FROM card_feedback").fetchone()[0])
-            total_blind = int(db.execute("SELECT COUNT(*) FROM blind_votes").fetchone()[0])
-
-        by_algo: Dict[str, dict] = {
-            a: {"like": 0, "dislike": 0, "seen": 0, "irrelevant": 0, "blindWins": 0, "blindLosses": 0, "blindTies": 0}
-            for a in SUPPORTED_ALGORITHMS
-        }
-        for algo, vote, cnt in card_rows:
-            if algo in by_algo and vote in by_algo[algo]:
-                by_algo[algo][vote] += int(cnt)
-        for a, b, winner, cnt in blind_rows:
-            c = int(cnt)
-            if winner == "a":
-                if a in by_algo:
-                    by_algo[a]["blindWins"] += c
-                if b in by_algo:
-                    by_algo[b]["blindLosses"] += c
-            elif winner == "b":
-                if b in by_algo:
-                    by_algo[b]["blindWins"] += c
-                if a in by_algo:
-                    by_algo[a]["blindLosses"] += c
-            elif winner == "tie":
-                if a in by_algo:
-                    by_algo[a]["blindTies"] += c
-                if b in by_algo:
-                    by_algo[b]["blindTies"] += c
-
-        return {
-            "totalCardVotes": total_card,
-            "totalBlindVotes": total_blind,
-            "byAlgorithm": by_algo,
-        }
+@dataclass
+class BlindRound:
+    algorithms: tuple[str, str]
+    model_version: str
+    expires_at: float
+    winner: str = ""
 
 
 class EngineRuntime:
@@ -356,7 +274,8 @@ class EngineRuntime:
         self.feedback = FeedbackStore(self.state_dir / "feedback.sqlite3")
         self.proxy_url = proxy_url.rstrip("/")
         self.proxy_key = proxy_key
-        self._blind_secret = os.urandom(32)
+        self._blind_lock = threading.Lock()
+        self._blind_rounds: OrderedDict[str, BlindRound] = OrderedDict()
 
         self._lock = threading.RLock()
         self._engine: Optional[Core30ServingEngine] = None
@@ -486,27 +405,27 @@ class EngineRuntime:
         except Exception:
             return cached or {"available": False}
 
-    def sign_blind_token(self, algo_a: str, algo_b: str, model_version: str) -> str:
-        payload = json.dumps({"a": algo_a, "b": algo_b, "mv": model_version, "ts": int(time.time())}, separators=(",", ":")).encode("utf-8")
-        b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
-        sig = hmac.new(self._blind_secret, b64.encode("ascii"), hashlib.sha256).hexdigest()[:24]
-        return f"{b64}.{sig}"
+    def create_blind_round(self, algo_a: str, algo_b: str, model_version: str) -> str:
+        token = secrets.token_urlsafe(32)
+        now = time.monotonic()
+        with self._blind_lock:
+            while self._blind_rounds:
+                oldest = next(iter(self._blind_rounds.values()))
+                if len(self._blind_rounds) < 4096 and oldest.expires_at > now:
+                    break
+                self._blind_rounds.popitem(last=False)
+            self._blind_rounds[token] = BlindRound((algo_a, algo_b), model_version, now + 86400)
+        return token
 
-    def verify_blind_token(self, token: str) -> Optional[dict]:
-        if not token or "." not in token:
-            return None
-        b64, sig = token.split(".", 1)
-        exp = hmac.new(self._blind_secret, b64.encode("ascii"), hashlib.sha256).hexdigest()[:24]
-        if not hmac.compare_digest(sig, exp):
-            return None
-        pad = "=" * ((4 - len(b64) % 4) % 4)
-        try:
-            data = json.loads(base64.urlsafe_b64decode((b64 + pad).encode("ascii")).decode("utf-8"))
-            if time.time() - int(data.get("ts", 0)) > 86400:
+    def cast_blind_vote(self, token: str, winner: str) -> tuple[str, str] | None:
+        with self._blind_lock:
+            round_ = self._blind_rounds.get(token)
+            if round_ is None or round_.expires_at <= time.monotonic():
                 return None
-            return data
-        except Exception:
-            return None
+            if not round_.winner:
+                self.feedback.record_blind_vote(round_.model_version, *round_.algorithms, winner)
+                round_.winner = winner
+            return round_.algorithms
 
     def installed_versions(self) -> List[dict]:
         models_dir = self.state_dir / "models"
@@ -621,6 +540,9 @@ class EngineRuntime:
         }
 
 
+MAX_PROFILE_COLLECTIONS = 600
+
+
 def _build_history_from_collections(
     collections: List[dict],
     catalog: Catalog,
@@ -630,8 +552,8 @@ def _build_history_from_collections(
     seen: set = set()
     status_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
     dropped_unmapped = 0
-    for item in collections[:600]:
-        if not isinstance(item, dict):
+    for item in collections[:MAX_PROFILE_COLLECTIONS]:
+        if not isinstance(item, dict) or item.get("private") is True or item.get("isPrivate") is True:
             continue
         try:
             sid = int(item.get("subjectId") or item.get("subject_id") or 0)
@@ -764,7 +686,7 @@ def make_http_handler(runtime: EngineRuntime):
                 self._send_json(400, {"error": "INVALID_JSON", "message": "JSON 解析失败"})
                 return None
 
-        def _resolve_input_history(self, body: dict, eng: Core30ServingEngine) -> Tuple[Optional[dict], Optional[Tuple[List, List, dict, dict]]]:
+        def _resolve_input_history(self, body: dict, eng: Core30ServingEngine) -> Tuple[Optional[dict], Optional[Tuple[List, List, dict, dict, np.ndarray]]]:
             username = str(body.get("username") or "").strip()
             collections = body.get("collections")
             preset_id = str(body.get("presetId") or "").strip()
@@ -782,6 +704,9 @@ def make_http_handler(runtime: EngineRuntime):
                 code, res = runtime.fetch_user_collections_via_proxy(username)
                 if code != 200:
                     return {"status": code, **res}, None
+                if res.get("truncated"):
+                    return {"status": 502, "error": "INCOMPLETE_PUBLIC_COLLECTION",
+                            "message": "暂未读取完整公开收藏，请稍后重试"}, None
                 collections = res.get("collections") or []
                 prof = res.get("profile") or {}
                 source_meta = {
@@ -800,7 +725,21 @@ def make_http_handler(runtime: EngineRuntime):
             allow_empty = source_meta.get("source") == "direct_collections" and body.get("allowColdStart") is True
             if not history and not allow_empty:
                 return {"status": 422, "error": "EMPTY_COLLECTION", "message": "未匹配到可用的非 NSFW 公开动画收藏记录"}, None
-            return None, (history, timestamps, stats, source_meta)
+            # All supplied public records can exclude works, even outside the model history budget.
+            eligible = eng.catalog.non_nsfw_mask.copy()
+            modeled = {idx for idx, _, _ in history}
+            for item in collections:
+                if not isinstance(item, dict) or item.get("private") is True or item.get("isPrivate") is True:
+                    continue
+                try:
+                    sid = int(item.get("subjectId") or item.get("subject_id") or 0)
+                    status = int(item.get("status") or item.get("type") or 2)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                idx = eng.catalog.id_to_idx.get(sid)
+                if idx is not None and idx not in modeled and status in STATUS_LABELS:
+                    eligible[idx] = False
+            return None, (history, timestamps, stats, source_meta, eligible)
 
         def do_OPTIONS(self) -> None:
             self.send_response(204)
@@ -902,9 +841,14 @@ def make_http_handler(runtime: EngineRuntime):
                 all_sids = [q_sub.subject_id] + [r["subjectId"] for r in sims]
                 covers = runtime.cover_lookup.lookup(all_sids)
                 cards = []
+                source = qs.get("feedbackSource", [""])[0]
                 for r in sims:
                     sub = eng.catalog.subjects[r["idx"]]
                     card = runtime.format_subject_card(sub, cover_url=covers.get(sub.subject_id, ""))
+                    if source in SOURCES:
+                        card["feedbackToken"] = runtime.feedback.issue(
+                            str(eng.manifest.get("model_version", "")), f"similar_{mode}", sub.subject_id, source
+                        )
                     card["similarity"] = {
                         "score": r["score"],
                         "cfSim": r["cfSim"],
@@ -941,35 +885,37 @@ def make_http_handler(runtime: EngineRuntime):
                 body = self._read_json_body()
                 if body is None:
                     return
-                eng = runtime.engine()
-                mv = str(eng.manifest.get("model_version", ""))
-                kind = str(body.get("kind") or "card_vote")
+                kind = body.get("kind")
                 if kind == "blind_vote":
                     tok = str(body.get("blindToken") or "")
                     winner = str(body.get("winner") or "").lower()
                     if winner not in ("a", "b", "tie"):
                         self._send_json(400, {"error": "INVALID_VOTE"})
                         return
-                    dec = runtime.verify_blind_token(tok)
-                    if dec is None:
+                    algorithms = runtime.cast_blind_vote(tok, winner)
+                    if algorithms is None:
                         self._send_json(400, {"error": "INVALID_BLIND_TOKEN"})
                         return
-                    runtime.feedback.record_blind_vote(str(dec.get("mv") or mv), str(dec["a"]), str(dec["b"]), winner)
                     self._send_json(200, {
                         "recorded": True,
-                        "revealed": {"A": dec["a"], "B": dec["b"]},
+                        "revealed": {"A": algorithms[0], "B": algorithms[1]},
                         "stats": runtime.feedback.stats(),
                     })
                     return
-                elif kind == "card_vote":
-                    algo = str(body.get("algorithm") or "").lower()
-                    vote = str(body.get("vote") or "").lower()
-                    sid = body.get("subjectId")
-                    if algo not in SUPPORTED_ALGORITHMS or vote not in ("like", "dislike", "seen", "irrelevant") or not isinstance(sid, int) or sid <= 0:
+                if kind == "card_vote":
+                    vote = body.get("vote")
+                    claim = runtime.feedback.verify(body.get("feedbackToken"))
+                    if claim is None or vote not in CARD_VOTES:
                         self._send_json(400, {"error": "INVALID_FEEDBACK_FIELDS"})
                         return
-                    runtime.feedback.record_card_vote(mv, algo, sid, vote)
-                    self._send_json(200, {"recorded": True, "stats": runtime.feedback.stats()})
+                    self._send_json(200, {"vote": runtime.feedback.record_card_vote(claim, vote)})
+                    return
+                if kind == "card_status":
+                    tokens = body.get("feedbackTokens")
+                    if not isinstance(tokens, list) or len(tokens) > 180:
+                        self._send_json(400, {"error": "INVALID_FEEDBACK_TOKENS"})
+                        return
+                    self._send_json(200, {"votes": runtime.feedback.card_status(tokens)})
                     return
                 self._send_json(400, {"error": "INVALID_FEEDBACK_KIND"})
                 return
@@ -999,7 +945,8 @@ def make_http_handler(runtime: EngineRuntime):
                     self._send_json(code, err)
                     return
                 assert resolved is not None
-                history, timestamps, u_stats, source_meta = resolved
+                history, timestamps, u_stats, source_meta, eligible = resolved
+                model_version = str(eng.manifest.get("model_version", ""))
                 now_ts = time.time()
                 prof = eng.core23.build_profile(history, timestamps=timestamps, now_ts=now_ts)
                 c23_scores = eng.core23.score_all(prof, seed=42)
@@ -1027,6 +974,7 @@ def make_http_handler(runtime: EngineRuntime):
                         history,
                         top_k=top_k,
                         algorithm=algo,
+                        exists_mask=eligible,
                         c23_scores=c23_scores,
                         c23_profile=prof,
                         timestamps=timestamps,
@@ -1043,9 +991,11 @@ def make_http_handler(runtime: EngineRuntime):
                         )
                         for i in recs
                     ]
+                    for card in cards:
+                        card["feedbackToken"] = runtime.feedback.issue(model_version, algo, card["subjectId"], "client")
                     runtime.bump_requests()
                     self._send_json(200, {
-                        "modelVersion": eng.manifest.get("model_version", ""),
+                        "modelVersion": model_version,
                         "catalogVectorVersion": eng.catalog.vector_version,
                         "algorithm": algo,
                         "latencyMs": info["latency_ms"],
@@ -1069,6 +1019,7 @@ def make_http_handler(runtime: EngineRuntime):
                             history,
                             top_k=top_k,
                             algorithm=a,
+                            exists_mask=eligible,
                             c23_scores=c23_scores,
                             c23_profile=prof,
                             timestamps=timestamps,
@@ -1102,6 +1053,10 @@ def make_http_handler(runtime: EngineRuntime):
                             ],
                         }
 
+                    for a, result in results_by_algo.items():
+                        for card in result["items"]:
+                            card["feedbackToken"] = runtime.feedback.issue(model_version, a, card["subjectId"], "web")
+
                     # Pairwise Jaccard overlap between algorithms
                     overlap = {}
                     for a in algos:
@@ -1133,12 +1088,12 @@ def make_http_handler(runtime: EngineRuntime):
                     random.shuffle(chosen)
                     algo_a, algo_b = chosen[0], chosen[1]
 
-                    recs_a, info_a = eng.recommend_one(history, top_k=top_k, algorithm=algo_a, c23_scores=c23_scores, c23_profile=prof, timestamps=timestamps, now_ts=now_ts, include_explanations=False)
-                    recs_b, info_b = eng.recommend_one(history, top_k=top_k, algorithm=algo_b, c23_scores=c23_scores, c23_profile=prof, timestamps=timestamps, now_ts=now_ts, include_explanations=False)
+                    recs_a, info_a = eng.recommend_one(history, top_k=top_k, algorithm=algo_a, exists_mask=eligible, c23_scores=c23_scores, c23_profile=prof, timestamps=timestamps, now_ts=now_ts, include_explanations=False)
+                    recs_b, info_b = eng.recommend_one(history, top_k=top_k, algorithm=algo_b, exists_mask=eligible, c23_scores=c23_scores, c23_profile=prof, timestamps=timestamps, now_ts=now_ts, include_explanations=False)
 
                     all_sids = list({eng.catalog.subjects[i].subject_id for i in recs_a + recs_b})
                     covers = runtime.cover_lookup.lookup(all_sids)
-                    token = runtime.sign_blind_token(algo_a, algo_b, str(eng.manifest.get("model_version", "")))
+                    token = runtime.create_blind_round(algo_a, algo_b, str(eng.manifest.get("model_version", "")))
                     runtime.bump_requests()
                     self._send_json(200, {
                         "modelVersion": eng.manifest.get("model_version", ""),

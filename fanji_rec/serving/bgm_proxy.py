@@ -27,7 +27,9 @@ from ..collector import TokenBucket, http_get_polite, parse_iso_ts
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 CACHE_TTL_SEC = 180.0
 CACHE_MAX_ENTRIES = 64
-MAX_PAGES = 4
+CACHE_MAX_COLLECTIONS = 20_000
+MAX_PAGES = 100
+PUBLIC_COLLECTION_BUDGET_SECONDS = 15
 
 
 class BoundedTTLCache:
@@ -55,7 +57,9 @@ class BoundedTTLCache:
         with self._lock:
             self._store[key] = (now + self.ttl_sec, val)
             self._store.move_to_end(key)
-            while len(self._store) > self.max_entries:
+            while len(self._store) > self.max_entries or (
+                sum(len(entry[1]["collections"]) for entry in self._store.values()) > CACHE_MAX_COLLECTIONS
+            ):
                 self._store.popitem(last=False)
 
     def size(self) -> int:
@@ -69,10 +73,11 @@ def fetch_public_user_collections(
     max_pages: int = MAX_PAGES,
 ) -> Tuple[int, dict]:
     """Fetch public anime collections (subject_type=2) & public profile summary from api.bgm.tv."""
+    deadline = time.monotonic() + PUBLIC_COLLECTION_BUDGET_SECONDS
     quoted = urllib.parse.quote(username, safe="")
     # Fetch public profile summary (best-effort)
     prof_url = f"https://api.bgm.tv/v0/users/{quoted}"
-    p_status, p_body = http_get_polite(prof_url, limiter, timeout=8.0, max_retries=2)
+    p_status, p_body = http_get_polite(prof_url, limiter, timeout=3.0, max_retries=1)
     if p_status == 404:
         return 404, {"error": "USER_NOT_FOUND", "message": "未找到该 Bangumi 用户，请检查用户名或数字 ID"}
     profile = {"id": None, "username": username, "nickname": username}
@@ -90,10 +95,14 @@ def fetch_public_user_collections(
     # Fetch up to max_pages * 100 public anime collections (minimal fields only; zero comments!)
     collections: List[dict] = []
     total_anime = 0
+    scanned_ids: set[int] = set()
     for page in range(max_pages):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         offset = page * 100
         c_url = f"https://api.bgm.tv/v0/users/{quoted}/collections?subject_type=2&limit=100&offset={offset}"
-        st, body = http_get_polite(c_url, limiter, timeout=10.0, max_retries=3)
+        st, body = http_get_polite(c_url, limiter, timeout=min(3.0, remaining), max_retries=1)
         if st == 404:
             return 404, {"error": "USER_NOT_FOUND", "message": "未找到该 Bangumi 用户"}
         if st == 403 or st == 401:
@@ -113,10 +122,15 @@ def fetch_public_user_collections(
             break
         for it in items:
             sid = int(it.get("subject_id") or 0)
+            if sid <= 0 or sid in scanned_ids:
+                continue
+            scanned_ids.add(sid)
+            if it.get("private") is True:
+                continue
             c_type = int(it.get("type") or 0)
             rate = int(it.get("rate") or 0)
             ts = parse_iso_ts(it.get("updated_at") or "")
-            if sid > 0 and 1 <= c_type <= 5:
+            if 1 <= c_type <= 5:
                 collections.append({
                     "subjectId": sid,
                     "status": c_type,
@@ -130,7 +144,7 @@ def fetch_public_user_collections(
         "profile": profile,
         "totalAnime": total_anime,
         "fetchedCount": len(collections),
-        "truncated": total_anime > len(collections),
+        "truncated": total_anime > len(scanned_ids),
         "collections": collections,
         "fetchedAtUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
@@ -207,7 +221,7 @@ def make_handler(auth_key: str, collector_status_path: Optional[Path], rate_limi
                     return
                 try:
                     code, payload = fetch_public_user_collections(username, limiter, max_pages=MAX_PAGES)
-                    if code == 200:
+                    if code == 200 and not payload["truncated"]:
                         cache.set(username.lower(), payload)
                     self._send_json(code, payload)
                 finally:
