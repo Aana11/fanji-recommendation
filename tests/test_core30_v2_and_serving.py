@@ -50,6 +50,7 @@ def _write_synthetic_snapshot(
     vector_version: int,
     seed: int = 100,
     nsfw_sids: set[int] | None = None,
+    omit_nsfw: bool = False,
 ) -> Path:
     """Create a valid SHA-256 verified EmbeddingGemma 256D snapshot tar.gz + manifest."""
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -95,6 +96,8 @@ def _write_synthetic_snapshot(
             rec.update(seriesKey="series:148", entrySubjectId=148, seriesMemberIds=[148, 149])
             if sid == 149:
                 rec.update(predecessorIds=[148], relationType="sequel")
+        if omit_nsfw:
+            del rec["nsfw"]
         lines.append(json.dumps(rec, ensure_ascii=False))
 
     subj_bytes = ("\n".join(lines) + "\n").encode("utf-8")
@@ -223,6 +226,11 @@ class TestCore30V2AndServing(unittest.TestCase):
         self.assertEqual(len(sims), 8)
         self.assertTrue(meta["queryIsZeroShotBridge"])
 
+    def test_missing_catalog_sensitivity_is_not_treated_as_safe(self) -> None:
+        bad = _write_synthetic_snapshot(self.tmp / "missing_flag", [105], vector_version=9, omit_nsfw=True)
+        with self.assertRaisesRegex(ValueError, "nsfw"):
+            Catalog.load(bad)
+
     def test_tamper_detection_and_ctl_rollback(self) -> None:
         # Activate v1, then install v2, activate v2, then rollback to v1
         res1 = ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)
@@ -252,6 +260,9 @@ class TestCore30V2AndServing(unittest.TestCase):
     def test_http_serving_api_and_hot_reload(self) -> None:
         ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)
         runtime = EngineRuntime(catalog_dir=self.snap_v1, state_dir=self.state_dir)
+        sensitive = runtime.format_subject_card(self.cat_v1.subjects[self.cat_v1.id_to_idx[184]], "secret.jpg")
+        self.assertIs(sensitive["nsfw"], True)
+        self.assertEqual(sensitive["coverUrl"], "")
         srv = ThreadingHTTPServer(("127.0.0.1", 0), make_http_handler(runtime))
         port = srv.server_address[1]
         t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -296,6 +307,8 @@ class TestCore30V2AndServing(unittest.TestCase):
             )
             collected = {row["subjectId"] for row in cols}
             for result in cmp_res["results"].values():
+                for card in result["items"]:
+                    self.assertIs(card["nsfw"], False)
                 ids = [card["subjectId"] for card in result["items"]]
                 self.assertEqual(len(ids), len(set(ids)))
                 self.assertFalse(collected.intersection(ids))
@@ -322,6 +335,7 @@ class TestCore30V2AndServing(unittest.TestCase):
             st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
             self.assertEqual(st, 200)
             self.assertEqual([card["subjectId"] for card in continuation["items"]], [149])
+            self.assertIs(continuation["items"][0]["nsfw"], False)
             self.assertEqual(continuation["items"][0]["predecessorIds"], [148])
 
             st, _, blind = req_json("POST", "/recommend/v3/blind", {"collections": cols, "topK": 8})
@@ -341,6 +355,10 @@ class TestCore30V2AndServing(unittest.TestCase):
             st, _, sim = req_json("GET", "/recommend/v3/similar?subjectId=105&topK=6")
             self.assertEqual(st, 200)
             self.assertEqual(len(sim["items"]), 6)
+            for response in (rec, cold, continuation, sim):
+                self.assertEqual(response["cardSchemaVersion"], 1)
+            for card in sim["items"]:
+                self.assertIs(card["nsfw"], False)
             _, _, sim_web = req_json("GET", "/recommend/v3/similar?subjectId=105&mode=cf&topK=6&feedbackSource=web")
             similar_claim = runtime.feedback.verify(sim_web["items"][0]["feedbackToken"])
             self.assertEqual(similar_claim[1:5], ("core30-test-v1", "similar_cf", sim_web["items"][0]["subjectId"], "web"))

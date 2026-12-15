@@ -538,7 +538,8 @@ class EngineRuntime:
             "platform": sub.platform,
             "studio": sub.studio,
             "tags": list(sub.content_tags[:6]),
-            "coverUrl": cover_url,
+            "nsfw": sub.nsfw,
+            "coverUrl": "" if sub.nsfw else cover_url,
             "episodes": sub.episodes,
             "filterTags": list(sub.tags[:100]),
             "metaTags": list(sub.meta_tags[:40]),
@@ -690,8 +691,9 @@ def make_http_handler(runtime: EngineRuntime):
                                 for sid in sub.predecessor_ids)]
             obj = {
                 "catalogVectorVersion": catalog.vector_version,
+                "cardSchemaVersion": 1,
                 "items": [{
-                    "subjectId": sub.subject_id, "name": sub.name, "nameCn": sub.name_cn,
+                    "subjectId": sub.subject_id, "nsfw": sub.nsfw, "name": sub.name, "nameCn": sub.name_cn,
                     "score": sub.score, "ratingTotal": sub.rating_total, "rank": sub.rank,
                     "date": sub.date, "platform": sub.platform, "episodes": sub.episodes,
                     "seriesKey": sub.series_key, "predecessorIds": sub.predecessor_ids,
@@ -1078,6 +1080,7 @@ def make_http_handler(runtime: EngineRuntime):
                 self._send_json(200, {
                     "modelVersion": eng.manifest.get("model_version", ""),
                     "catalogVectorVersion": eng.catalog.vector_version,
+                    "cardSchemaVersion": 1,
                     "query": {
                         **runtime.format_subject_card(q_sub, cover_url=covers.get(q_sub.subject_id, "")),
                         "trainedInteractions": int(eng.item_train_counts[q_sub.idx]),
@@ -1622,6 +1625,7 @@ def make_http_handler(runtime: EngineRuntime):
                         "modelVersion": model_version,
                         "catalogVectorVersion": eng.catalog.vector_version,
                         "algorithm": algo,
+                        "cardSchemaVersion": 1,
                         "latencyMs": info["latency_ms"],
                         "userProfile": user_summary,
                         "items": cards,

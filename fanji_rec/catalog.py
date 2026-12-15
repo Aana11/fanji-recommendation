@@ -250,6 +250,8 @@ class Catalog:
             sid = int(r["subjectId"])
             if sid != int(packed_ids[idx]):
                 raise ValueError(f"ID order mismatch at {idx}: {sid} != {packed_ids[idx]}")
+            if type(r.get("nsfw")) is not bool:
+                raise ValueError(f"Missing or invalid nsfw flag for subject {sid}")
             staff = r.get("staff") or {}
             creators_list = []
             seen_c = set()
@@ -272,7 +274,7 @@ class Catalog:
                 score=score,
                 rating_total=rating_total,
                 rank=int(r.get("rank") or 0),
-                nsfw=bool(r.get("nsfw", False)),
+                nsfw=r["nsfw"],
                 date=r.get("date") or "",
                 platform=normalize_platform(r.get("platform") or ""),
                 episodes=str(r.get("episodes") or ""),

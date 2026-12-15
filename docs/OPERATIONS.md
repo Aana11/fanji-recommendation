@@ -34,6 +34,9 @@ Fanji Recommendation Core 3.0 operates on a **Local GPU Training + Autonomous Se
   preference times to whole days and excludes private entries. The body is not written back to the collection proxy,
   collector, training data, feedback database or access log. Core inference shares the bounded inference pool with hybrid
   similarity. Model and catalog versions come from the one engine snapshot held for each request.
+- The catalog requires a JSON boolean `nsfw` per subject. Recommendation, similarity and continuation cards
+  carry this flag explicitly. The three response envelopes declare `cardSchemaVersion: 1`. All three still exclude
+  NSFW candidates before serialization. The shared card formatter also clears sensitive covers. Personal blocks and local visibility preferences stay on the device.
 - App cards include bounded Archive tags, staff, episode count and series facts. `GET /recommend/v3/catalog/continuations`
   publishes the same non-NSFW graph to every caller, without any history in the request. Predecessors must be known and
   non-NSFW. The server caches the serialized and compressed graph per catalog version. The app checks completion and
