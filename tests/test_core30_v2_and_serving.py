@@ -258,7 +258,7 @@ class TestCore30V2AndServing(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_pack_integrity(bad_dir, catalog=self.cat_v1)
 
-    def test_compact_cover_lookup(self) -> None:
+    def test_cover_lookup_excludes_unavailable_subjects(self) -> None:
         path = self.state_dir / "covers.sqlite"
         source = "https://lain.bgm.tv/r/200/pic/cover/l/ab/cd/149.jpg"
         db = sqlite3.connect(path)
@@ -274,9 +274,9 @@ class TestCore30V2AndServing(unittest.TestCase):
         finally:
             db.close()
         lookup = CoverLookup(path)
-        self.assertEqual(lookup.lookup([149]), {149: "https://images.junmeng.work/v1/covers/a.jpg"})
-        self.assertEqual(lookup.lookup([149, 150, 151, 152], prefer_source=True),
-                         {149: source, 150: "https://images.junmeng.work/v1/covers/b.jpg"})
+        self.assertEqual(lookup.lookup([149, 150, 151, 152]),
+                         {149: 'https://images.junmeng.work/v1/covers/a.jpg',
+                          150: 'https://images.junmeng.work/v1/covers/b.jpg'})
 
     def test_http_serving_api_and_hot_reload(self) -> None:
         ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)
@@ -358,7 +358,7 @@ class TestCore30V2AndServing(unittest.TestCase):
                 st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
                 self.assertEqual(continuation["items"][0]["coverUrl"], cover)
                 self.assertEqual(req_json("GET", "/catalog/continuations")[2], continuation)
-                lookup.assert_called_once_with([149], prefer_source=True)
+                lookup.assert_called_once_with([149])
             self.assertEqual(st, 200)
             self.assertEqual([card["subjectId"] for card in continuation["items"]], [149])
             self.assertIs(continuation["items"][0]["nsfw"], False)

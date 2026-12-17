@@ -272,7 +272,7 @@ class CoverLookup:
         self.cover_db_path = cover_db_path
         self.image_origin = image_origin.rstrip("/")
 
-    def lookup(self, subject_ids: Sequence[int], *, prefer_source: bool = False) -> Dict[int, str]:
+    def lookup(self, subject_ids: Sequence[int]) -> Dict[int, str]:
         if not subject_ids or self.cover_db_path is None or not self.cover_db_path.exists():
             return {}
         ids = [int(x) for x in subject_ids if int(x) > 0]
@@ -288,12 +288,9 @@ class CoverLookup:
                 ).fetchall()
             out: Dict[int, str] = {}
             for sid, status, active_path, source in rows:
-                valid_source = isinstance(source, str) and CANONICAL_COVER_RE.fullmatch(source)
-                if prefer_source and valid_source:
-                    out[int(sid)] = source
-                elif status == "ready" and isinstance(active_path, str) and active_path.startswith("v1/covers/"):
+                if status == "ready" and isinstance(active_path, str) and active_path.startswith("v1/covers/"):
                     out[int(sid)] = f"{self.image_origin}/{active_path}"
-                elif valid_source:
+                elif isinstance(source, str) and CANONICAL_COVER_RE.fullmatch(source):
                     out[int(sid)] = source
             return out
         except Exception:
@@ -692,8 +689,7 @@ def make_http_handler(runtime: EngineRuntime):
                         and all(catalog.id_to_idx.get(sid) is not None
                                 and not catalog.subjects[catalog.id_to_idx[sid]].nsfw
                                 for sid in sub.predecessor_ids)]
-            # The installed client's disk cache accepts 2 Mi UTF-16 units per public payload.
-            covers = runtime.cover_lookup.lookup([sub.subject_id for sub in subjects], prefer_source=True)
+            covers = runtime.cover_lookup.lookup([sub.subject_id for sub in subjects])
             obj = {
                 "catalogVectorVersion": catalog.vector_version,
                 "cardSchemaVersion": 1,
