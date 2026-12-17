@@ -1,0 +1,114 @@
+diff --git a/fanji_rec/catalog.py b/fanji_rec/catalog.py
+index 2d7433c..c06829b 100644
+--- a/fanji_rec/catalog.py
++++ b/fanji_rec/catalog.py
+@@ -8,6 +8,7 @@ import tarfile
+ import urllib.parse
+ import urllib.request
+ from dataclasses import dataclass
++from datetime import date
+ from pathlib import Path
+ from typing import Dict, List, Optional, Set, Tuple
+ 
+@@ -18,6 +19,16 @@ from .constants import CREATOR_KEYS, DEFAULT_PUBLIC_MANIFEST_URL, DEFAULT_USER_A
+ YEAR_RE = re.compile(r"^\d{4}$")
+ 
+ 
++def premiere_ordinal(raw: str) -> int:
++    """Only a versioned catalog's unambiguous full premiere dates are eligible."""
++    if not raw or len(raw) != 10 or raw[4] != "-" or raw[7] != "-":
++        return 0
++    try:
++        return date.fromisoformat(raw).toordinal()
++    except ValueError:
++        return 0
++
++
+ def is_content_tag(tag: str) -> bool:
+     if not tag or YEAR_RE.match(tag):
+         return False
+@@ -107,6 +118,7 @@ class Catalog:
+             self.idx_to_series.append(sk)
+             self.series_to_indices.setdefault(sk, []).append(i)
+ 
++        self.premiere_ordinals = np.array([premiere_ordinal(s.date) for s in subjects], dtype=np.int32)
+         self.non_nsfw_mask = np.array([not s.nsfw for s in subjects], dtype=bool)
+         self.entry_idx_for_item = np.full(self.n_items, -1, dtype=np.int32)
+         self.is_valid_entry = np.zeros(self.n_items, dtype=bool)
+diff --git a/fanji_rec/pack.py b/fanji_rec/pack.py
+index 2ea32ab..d667ee7 100644
+--- a/fanji_rec/pack.py
++++ b/fanji_rec/pack.py
+@@ -21,6 +21,7 @@ import json
+ import math
+ import time
+ from dataclasses import asdict
++from datetime import datetime, timezone
+ from pathlib import Path
+ from typing import Dict, List, Optional, Sequence, Set, Tuple
+ 
+@@ -706,7 +707,7 @@ class Core30ServingEngine:
+ 
+             reasons: List[str] = []
+             if is_cold:
+-                reasons.append("EmbeddingGemma 256D 零样本内容桥召回（未参与协同训练的新作）")
++                reasons.append("EmbeddingGemma 256D 零样本内容桥召回（未参与协同训练的作品）")
+             if anchors:
+                 names = "、".join(f"《{a['title']}》" for a in anchors[:2])
+                 reasons.append(f"与你看过的 {names} 在协同偏好与语义空间高度相近")
+@@ -883,10 +884,20 @@ class Core30ServingEngine:
+                 else:
+                     new_slots = [p for p in pcfg.get("new_slots", [5, 11, 15]) if p < top_k]
+                     niche_slots = [p for p in pcfg.get("niche_slots", [13, 16, 18, 19]) if p < top_k and p not in new_slots]
++                    # Keep zero-shot scoring/recall for all untrained items. Only the
++                    # dedicated recent-release slots need a valid, aired premiere.
++                    # Explicit masks preserve frozen research benchmark semantics.
++                    slot_new_mask = new_mask
++                    if is_new_item is None:
++                        today = datetime.fromtimestamp(
++                            time.time() if now_ts is None else now_ts, timezone.utc
++                        ).date().toordinal()
++                        aired = self.catalog.premiere_ordinals
++                        slot_new_mask = new_mask & (aired >= today - 364) & (aired <= today)
+                     natural_top = [i for i, _ in pool[:top_k]]
+-                    nat_new = [i for i in natural_top if new_mask[i]]
++                    nat_new = [i for i in natural_top if slot_new_mask[i]]
+                     nat_niche = [i for i in natural_top if niche_m[i] and not new_mask[i]]
+-                    extra_new = [i for i, _ in pool if new_mask[i] and i not in natural_top][: min(len(new_slots), max(0, kn - len(nat_new)))]
++                    extra_new = [i for i, _ in pool if slot_new_mask[i] and i not in natural_top][: min(len(new_slots), max(0, kn - len(nat_new)))]
+                     extra_niche = [
+                         i
+                         for i, _ in pool
+diff --git a/web/app.js b/web/app.js
+index 35855fd..98b503f 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -139,7 +139,7 @@ function renderAnimeCard(card, rank, opts = {}) {
+   const sim = card.similarity || null;
+   const badges = [];
+   if (exp?.isZeroShotBridge || sim?.isZeroShotBridge || card.isZeroShotBridge) {
+-    badges.push(`<span class="tag-pill blue">零样本内容桥新作</span>`);
++    badges.push(`<span class="tag-pill blue">零样本内容桥</span>`);
+   }
+   if (exp?.paretoSlot === "new_discovery") {
+     badges.push(`<span class="tag-pill orange">Pareto 新番槽</span>`);
+@@ -331,7 +331,7 @@ function renderLabResults() {
+   const meta = ALGO_META[leftAlgo];
+   infoStrip.innerHTML = `
+     <div><strong>${esc(meta.name)}</strong>（${esc(meta.badge)}）— ${esc(meta.desc)}</div>
+-    <div class="muted">单方案耗时 <strong>${leftRes.latencyMs} ms</strong> · 零样本新作 <strong>${leftRes.zeroShotNewCount}</strong> 部 · 长尾冷门 <strong>${leftRes.nicheCount}</strong> 部</div>`;
++    <div class="muted">单方案耗时 <strong>${leftRes.latencyMs} ms</strong> · 零样本作品 <strong>${leftRes.zeroShotNewCount}</strong> 部 · 长尾冷门 <strong>${leftRes.nicheCount}</strong> 部</div>`;
+   infoStrip.classList.remove("hidden");
+ 
+   if (!state.compareMode) {
+@@ -348,8 +348,8 @@ function renderLabResults() {
+     overlapStrip.innerHTML = `当前对照：<strong>${esc(ALGO_META[leftAlgo].name)}</strong> vs <strong>${esc(ALGO_META[rightAlgo].name)}</strong> · Top-${leftRes.items.length} Jaccard 重合度：<strong>${(jaccard * 100).toFixed(1)}%</strong>（越低表示两套方案探索路径差异越显著）`;
+     overlapStrip.classList.remove("hidden");
+ 
+-    $("compare-left-head").innerHTML = `<span>${esc(ALGO_META[leftAlgo].name)}</span><span class="muted" style="font-size:12px;">${leftRes.latencyMs} ms · 新作 ${leftRes.zeroShotNewCount} · 长尾 ${leftRes.nicheCount}</span>`;
+-    $("compare-right-head").innerHTML = `<span>${esc(ALGO_META[rightAlgo].name)}</span><span class="muted" style="font-size:12px;">${rightRes.latencyMs} ms · 新作 ${rightRes.zeroShotNewCount} · 长尾 ${rightRes.nicheCount}</span>`;
++    $("compare-left-head").innerHTML = `<span>${esc(ALGO_META[leftAlgo].name)}</span><span class="muted" style="font-size:12px;">${leftRes.latencyMs} ms · 零样本 ${leftRes.zeroShotNewCount} · 长尾 ${leftRes.nicheCount}</span>`;
++    $("compare-right-head").innerHTML = `<span>${esc(ALGO_META[rightAlgo].name)}</span><span class="muted" style="font-size:12px;">${rightRes.latencyMs} ms · 零样本 ${rightRes.zeroShotNewCount} · 长尾 ${rightRes.nicheCount}</span>`;
+     $("compare-left-list").innerHTML = leftRes.items.map((c, i) => renderAnimeCard(c, i + 1)).join("");
+     $("compare-right-list").innerHTML = rightRes.items.map((c, i) => renderAnimeCard(c, i + 1)).join("");
+     cmpWrap.classList.remove("hidden");
