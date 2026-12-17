@@ -332,7 +332,12 @@ class TestCore30V2AndServing(unittest.TestCase):
                                       {"collections": excess, "allowColdStart": True})
             self.assertTrue(filtered["userProfile"]["coldStart"])
             self.assertNotIn(overflow, [card["subjectId"] for card in filtered["items"]])
-            st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
+            cover = "https://lain.bgm.tv/r/200/pic/cover/l/ab/cd/149.jpg"
+            with patch.object(runtime.cover_lookup, "lookup", return_value={149: cover}) as lookup:
+                st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
+                self.assertEqual(continuation["items"][0]["coverUrl"], cover)
+                self.assertEqual(req_json("GET", "/catalog/continuations")[2], continuation)
+                lookup.assert_called_once_with([149])
             self.assertEqual(st, 200)
             self.assertEqual([card["subjectId"] for card in continuation["items"]], [149])
             self.assertIs(continuation["items"][0]["nsfw"], False)
@@ -375,7 +380,7 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertEqual(sim_new["catalogVectorVersion"], 3003)
             _, _, reloaded_continuation = req_json("GET", "/recommend/v3/catalog/continuations")
             self.assertEqual(reloaded_continuation["catalogVectorVersion"], 3003)
-            self.assertEqual(reloaded_continuation["items"], continuation["items"])
+            self.assertEqual(reloaded_continuation["items"], [dict(continuation["items"][0], coverUrl="")])
 
             next_pack = self.state_dir / "models" / "core30-test-next"
             shutil.copytree(self.pack_v1, next_pack)

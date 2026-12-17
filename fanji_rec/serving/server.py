@@ -676,24 +676,26 @@ def make_http_handler(runtime: EngineRuntime):
     read_limiter = RateLimiter(max_requests=120, window_sec=60.0)
 
     continuation_lock = threading.Lock()
-    continuation_cache: Tuple[int, bytes, bytes] = (0, b"", b"")
+    continuation_cache: Tuple[int, float, bytes, bytes] = (0, 0.0, b"", b"")
 
     def continuation_response(catalog: Catalog) -> Tuple[bytes, bytes]:
         nonlocal continuation_cache
         with continuation_lock:
-            version, raw, compressed = continuation_cache
-            if version == catalog.vector_version and raw:
+            version, expires, raw, compressed = continuation_cache
+            if version == catalog.vector_version and raw and time.monotonic() < expires:
                 return raw, compressed
             subjects = [sub for sub in catalog.subjects if not sub.nsfw and sub.relation_known
                         and sub.is_mainline and sub.relation_type != "ambiguous" and sub.predecessor_ids
                         and all(catalog.id_to_idx.get(sid) is not None
                                 and not catalog.subjects[catalog.id_to_idx[sid]].nsfw
                                 for sid in sub.predecessor_ids)]
+            covers = runtime.cover_lookup.lookup([sub.subject_id for sub in subjects])
             obj = {
                 "catalogVectorVersion": catalog.vector_version,
                 "cardSchemaVersion": 1,
                 "items": [{
                     "subjectId": sub.subject_id, "nsfw": sub.nsfw, "name": sub.name, "nameCn": sub.name_cn,
+                    "coverUrl": covers.get(sub.subject_id, ""),
                     "score": sub.score, "ratingTotal": sub.rating_total, "rank": sub.rank,
                     "date": sub.date, "platform": sub.platform, "episodes": sub.episodes,
                     "seriesKey": sub.series_key, "predecessorIds": sub.predecessor_ids,
@@ -704,7 +706,9 @@ def make_http_handler(runtime: EngineRuntime):
             }
             raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             compressed = gzip.compress(raw, compresslevel=5, mtime=0)
-            continuation_cache = (catalog.vector_version, raw, compressed)
+            # Cover availability changes independently of the graph. Retry an empty lookup sooner.
+            ttl = 3600 if covers else 60
+            continuation_cache = (catalog.vector_version, time.monotonic() + ttl, raw, compressed)
             return raw, compressed
 
     class RecHandler(BaseHTTPRequestHandler):

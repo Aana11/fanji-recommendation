@@ -40,7 +40,9 @@ Fanji Recommendation Core 3.0 operates on a **Local GPU Training + Autonomous Se
   NSFW candidates before serialization. The shared card formatter also clears sensitive covers. Personal blocks and local visibility preferences stay on the device.
 - App cards include bounded Archive tags, staff, episode count and series facts. `GET /recommend/v3/catalog/continuations`
   publishes the same non-NSFW graph to every caller, without any history in the request. Predecessors must be known and
-  non-NSFW. The server caches the serialized and compressed graph per catalog version. The app checks completion and
+  non-NSFW. Each item carries the same `coverUrl` as a recommendation card, or an empty string when unavailable.
+  The server caches the serialized and compressed graph per catalog version for up to one hour, retrying an empty
+  cover lookup after one minute. The app checks completion and
   exclusions on-device.
 - Activate a verified application artifact on the existing `fanji-rec-core` service with the matching nginx include.
   The catalog, model pack and rollback links remain reusable. Existing Lab routes and the separate legacy recall endpoints
