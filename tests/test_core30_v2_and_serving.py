@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import tarfile
 import tempfile
 import threading
@@ -41,7 +42,7 @@ from fanji_rec.pack import (
 from fanji_rec.pipeline import build_versioned_dataset_snapshot
 from fanji_rec.serving import ctl
 from fanji_rec.serving.bgm_proxy import fetch_public_user_collections
-from fanji_rec.serving.server import EngineRuntime, make_http_handler
+from fanji_rec.serving.server import CoverLookup, EngineRuntime, make_http_handler
 
 
 def _write_synthetic_snapshot(
@@ -257,6 +258,26 @@ class TestCore30V2AndServing(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_pack_integrity(bad_dir, catalog=self.cat_v1)
 
+    def test_compact_cover_lookup(self) -> None:
+        path = self.state_dir / "covers.sqlite"
+        source = "https://lain.bgm.tv/r/200/pic/cover/l/ab/cd/149.jpg"
+        db = sqlite3.connect(path)
+        try:
+            db.execute("CREATE TABLE subjects(id INTEGER, status TEXT, active_path TEXT, source TEXT)")
+            db.executemany("INSERT INTO subjects VALUES(?,?,?,?)", [
+                (149, "ready", "v1/covers/a.jpg", source),
+                (150, "ready", "v1/covers/b.jpg", "https://example.com/b.jpg"),
+                (151, "revoked", "v1/covers/c.jpg", source),
+                (152, "missing", "", source),
+            ])
+            db.commit()
+        finally:
+            db.close()
+        lookup = CoverLookup(path)
+        self.assertEqual(lookup.lookup([149]), {149: "https://images.junmeng.work/v1/covers/a.jpg"})
+        self.assertEqual(lookup.lookup([149, 150, 151, 152], prefer_source=True),
+                         {149: source, 150: "https://images.junmeng.work/v1/covers/b.jpg"})
+
     def test_http_serving_api_and_hot_reload(self) -> None:
         ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)
         runtime = EngineRuntime(catalog_dir=self.snap_v1, state_dir=self.state_dir)
@@ -337,7 +358,7 @@ class TestCore30V2AndServing(unittest.TestCase):
                 st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
                 self.assertEqual(continuation["items"][0]["coverUrl"], cover)
                 self.assertEqual(req_json("GET", "/catalog/continuations")[2], continuation)
-                lookup.assert_called_once_with([149])
+                lookup.assert_called_once_with([149], prefer_source=True)
             self.assertEqual(st, 200)
             self.assertEqual([card["subjectId"] for card in continuation["items"]], [149])
             self.assertIs(continuation["items"][0]["nsfw"], False)
