@@ -19,7 +19,8 @@ Fanji Recommendation Core 3.0 operates on a **Local GPU Training + Autonomous Se
 ### Domestic Serving Node (`sim-cloud`)
 - **Existing Archive + EmbeddingGemma pipeline** (`bangumi-archive.timer` + `bangumi-recommendation-worker.service`): Automatically updates `/srv/bangumi-recommendation/v1` every Wednesday with newly aired anime and 256D semantic vectors.
 - **`fanji-rec-tunnel.service`**: Dedicated restricted SSH port forward (`127.0.0.1:8089 -> falanke:127.0.0.1:8448`).
-- **`fanji-rec-core.service`**: Pure NumPy/SciPy CPU serving API (`127.0.0.1:8088`, `MemoryHigh=700M`, `MemoryMax=900M`, `CPUQuota=100%`, `OPENBLAS_NUM_THREADS=1`).
+- **`fanji-rec-core.service`**: Pure NumPy/SciPy CPU serving API (`127.0.0.1:8088`, `MemoryHigh=infinity`, `MemoryMax=1792M`, `CPUQuota=100%`, `OPENBLAS_NUM_THREADS=1`).
+  - Catalog swaps build a new engine while the old snapshot serves requests. On the swapless host, a soft threshold below the combined anonymous working set stalled inference for hours. Keep the hard cap and verify repeated catalog swaps against memory.peak, memory.events and live Pareto requests after model or catalog growth.
   - Automatically checks `/srv/bangumi-recommendation/v1/manifest` and `/var/lib/fanji-rec-core/current` every 60 seconds (or immediately on `systemctl reload fanji-rec-core` via `SIGHUP`).
   - When Archive adds new anime, `core30-fp16-v2` hot-rebinds all `subject_id`s and projects new anime through the 3 zero-shot EmbeddingGemma bridges with zero downtime.
 
