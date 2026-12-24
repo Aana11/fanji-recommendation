@@ -1,0 +1,143 @@
+diff --git a/fanji_rec/pack.py b/fanji_rec/pack.py
+index 2ea32ab..bd3dd2a 100644
+--- a/fanji_rec/pack.py
++++ b/fanji_rec/pack.py
+@@ -35,6 +35,7 @@ from .scoring import (
+     build_negative_indices,
+     build_user_vector,
+     round_robin_union,
++    relative_recency,
+     top_k_indices,
+     top_tail_norm,
+ )
+@@ -515,9 +516,13 @@ class Core30ServingEngine:
+         ]
+         return round(sum(a.nbytes for a in arrs) / (1024 * 1024), 2)
+ 
+-    def score_edlae_one(self, history: List[Tuple[int, int, float]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
++    def score_edlae_one(
++        self, history: List[Tuple[int, int, float]],
++        positive_vector: Optional[Tuple[np.ndarray, np.ndarray]] = None,
++    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+         neg_pen = float(self.cfg.get("edlae_neg_penalty", 0.20))
+-        idxs, w = build_user_vector(self.n_items, history, mode="weighted")
++        idxs, w = (positive_vector if positive_vector is not None else
++            build_user_vector(self.n_items, history, mode="weighted"))
+         neg_idx = build_negative_indices(history, self.n_items) if neg_pen > 0 else np.empty(0, dtype=np.int32)
+ 
+         a_pos = self.ed_g2a[idxs] if len(idxs) > 0 else np.empty(0, dtype=np.int32)
+@@ -547,8 +552,12 @@ class Core30ServingEngine:
+         bridge_sc = (self.ed_V_bridge @ z).astype(np.float32)
+         return warm_sc, bridge_sc, z
+ 
+-    def score_multvae_one(self, history: List[Tuple[int, int, float]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+-        idxs, w = build_user_vector(self.n_items, history, mode="weighted")
++    def score_multvae_one(
++        self, history: List[Tuple[int, int, float]],
++        positive_vector: Optional[Tuple[np.ndarray, np.ndarray]] = None,
++    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
++        idxs, w = (positive_vector if positive_vector is not None else
++            build_user_vector(self.n_items, history, mode="weighted"))
+         h = self.mv_enc_pos_b.copy()
+         if len(idxs) > 0:
+             a_pos = self.mv_g2a[idxs]
+@@ -580,8 +589,12 @@ class Core30ServingEngine:
+         bridge_sc = ((self.mv_cold_dec @ z_n) / self.mv_tau).astype(np.float32)
+         return warm_sc, bridge_sc, mu
+ 
+-    def score_als_one(self, history: List[Tuple[int, int, float]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+-        idxs, vals = build_user_vector(self.n_items, history, mode="weighted")
++    def score_als_one(
++        self, history: List[Tuple[int, int, float]],
++        positive_vector: Optional[Tuple[np.ndarray, np.ndarray]] = None,
++    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
++        idxs, vals = (positive_vector if positive_vector is not None else
++            build_user_vector(self.n_items, history, mode="weighted"))
+         if len(idxs) == 0:
+             z = np.zeros(self.als_factors, dtype=np.float32)
+             zeros = np.zeros(self.n_items, dtype=np.float32)
+@@ -791,11 +804,18 @@ class Core30ServingEngine:
+         else:
+             sc_c = self.core23.score_all(prof, seed=42)
+ 
++        # Research-only opt-in. No configuration change is needed for the shipped behavior.
++        recency = relative_recency(len(history), timestamps, now_ts,
++                                    float(self.cfg.get("inference_recency_half_life_years", 0.0)),
++                                    float(self.cfg.get("inference_recency_floor", 0.5)))
++        positive_vector = (build_user_vector(self.n_items, history, recency=recency)
++                           if recency is not None else None)
++
+         # Compute base channels as needed (for explanations or hybrid/pareto we compute all 3 CF channels)
+         need_all_cf = algo in ("pareto", "hybrid") or include_explanations
+-        sc_ew, sc_eb = (self.score_edlae_one(history)[:2] if (need_all_cf or algo == "edlae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
+-        sc_mw, sc_mb = (self.score_multvae_one(history)[:2] if (need_all_cf or algo == "multvae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
+-        sc_aw, sc_ab = (self.score_als_one(history)[:2] if (need_all_cf or algo == "als") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
++        sc_ew, sc_eb = (self.score_edlae_one(history, positive_vector=positive_vector)[:2] if (need_all_cf or algo == "edlae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
++        sc_mw, sc_mb = (self.score_multvae_one(history, positive_vector=positive_vector)[:2] if (need_all_cf or algo == "multvae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
++        sc_aw, sc_ab = (self.score_als_one(history, positive_vector=positive_vector)[:2] if (need_all_cf or algo == "als") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
+ 
+         e_w = top_tail_norm(sc_ew, warm_v) if (need_all_cf or algo == "edlae") else np.zeros(self.n_items, dtype=np.float32)
+         m_w = top_tail_norm(sc_mw, warm_v) if (need_all_cf or algo == "multvae") else np.zeros(self.n_items, dtype=np.float32)
+diff --git a/fanji_rec/scoring.py b/fanji_rec/scoring.py
+index ad55f2f..1f922f9 100644
+--- a/fanji_rec/scoring.py
++++ b/fanji_rec/scoring.py
+@@ -1,7 +1,7 @@
+ """Pure-NumPy user preference weighting and fast ranking utilities (zero PyTorch)."""
+ from __future__ import annotations
+ 
+-from typing import List, Set, Tuple
++from typing import List, Optional, Sequence, Set, Tuple
+ 
+ import numpy as np
+ 
+@@ -12,11 +12,12 @@ def build_user_vector(
+     n_items: int,
+     history: List[Tuple[int, int, float]],
+     mode: str = "weighted",
++    recency: Optional[np.ndarray] = None,
+ ) -> Tuple[np.ndarray, np.ndarray]:
+     """Convert user history [(item_idx, status, rating), ...] into sparse (indices, weights)."""
+     idxs: List[int] = []
+     vals: List[float] = []
+-    for idx, status, rating in history:
++    for pos, (idx, status, rating) in enumerate(history):
+         if idx < 0 or idx >= n_items:
+             continue
+         if status == STATUS_DROPPED:
+@@ -47,12 +48,34 @@ def build_user_vector(
+         else:
+             continue
+         idxs.append(int(idx))
+-        vals.append(float(w))
++        vals.append(float(w) if recency is None else float(w * recency[pos]))
+     if not idxs:
+         return np.empty(0, dtype=np.int32), np.empty(0, dtype=np.float32)
+     return np.array(idxs, dtype=np.int32), np.array(vals, dtype=np.float32)
+ 
+ 
++def relative_recency(
++    history_size: int, timestamps: Optional[Sequence[float]], now_ts: Optional[float],
++    half_life_years: float, floor: float = 0.0,
++) -> Optional[np.ndarray]:
++    """Opt-in positive preference decay relative to the latest known activity.
++    Undated, invalid or future timestamps retain their original weight; an
++    inactive user's entire history is not discounted simply with elapsed time.
++    """
++    if (timestamps is None or len(timestamps) != history_size or now_ts is None
++            or not np.isfinite(now_ts) or not np.isfinite(half_life_years)
++            or half_life_years <= 0 or not 0.0 <= floor <= 1.0):
++        return None
++    t = np.asarray(timestamps, dtype=np.float64)
++    known = np.isfinite(t) & (t > 0) & (t <= now_ts)
++    if not known.any():
++        return None
++    ages = (float(t[known].max()) - t[known]) / (365.25 * 86400.0)
++    out = np.ones(history_size, dtype=np.float32)
++    out[known] = (floor + (1.0 - floor) * np.exp2(-ages / half_life_years)).astype(np.float32)
++    return out
++
++
+ def build_negative_indices(history: List[Tuple[int, int, float]], n_items: int = 0) -> np.ndarray:
+     """Return item indices with explicit negative signal (DROPPED or rating 1..4)."""
+     neg = [

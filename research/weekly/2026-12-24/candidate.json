@@ -1,0 +1,17 @@
+{
+  "research_only": true,
+  "default_enabled": false,
+  "source_main": "af9bedd02817c200e4d7fecb42d20cc60a4f3bb7",
+  "inference_recency_half_life_years": 3.0,
+  "inference_recency_floor": 0.0,
+  "min_recent_positive": 10,
+  "recent_days": 90,
+  "min_old_positive": 10,
+  "old_years": 3,
+  "max_candidates": 5,
+  "max_tail_slots": 2,
+  "preserve_original_protected_slots": true,
+  "development_seed": 20261224,
+  "heldout_seed": 20261225,
+  "actual_catalog_required_before_production": true
+}

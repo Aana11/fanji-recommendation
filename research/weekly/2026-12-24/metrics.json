@@ -1,0 +1,1335 @@
+{
+  "development": {
+    "unbounded_full_decay": {
+      "n": 72,
+      "seed": 20261224,
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.8611,
+          "old_target_hits": 1.7361,
+          "recent_hit": 0.375,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0172,
+          "recent_ndcg_proxy": 0.0524,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.7361,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.6667,
+          "recent_hit": 0.3194,
+          "old_hit": 0.75,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0356,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.6667,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 2.3611,
+          "recent_hit": 0.4444,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0567,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.3611,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.9028,
+          "old_target_hits": 2.4306,
+          "recent_hit": 0.3333,
+          "old_hit": 0.75,
+          "recent_recall": 0.0181,
+          "recent_ndcg_proxy": 0.0507,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.4306,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 2.2778,
+          "old_target_hits": 0.1667,
+          "recent_hit": 0.8056,
+          "old_hit": 0.0694,
+          "recent_recall": 0.0456,
+          "recent_ndcg_proxy": 0.1132,
+          "timestamp_swap_overlap": 1.3333,
+          "swapped_old_target_hits": 2.3472,
+          "same_time_top20_overlap": 7.8056
+        },
+        "multvae": {
+          "recent_target_hits": 2.5972,
+          "old_target_hits": 0.2778,
+          "recent_hit": 0.9306,
+          "old_hit": 0.1389,
+          "recent_recall": 0.0519,
+          "recent_ndcg_proxy": 0.1306,
+          "timestamp_swap_overlap": 0.8194,
+          "swapped_old_target_hits": 3.3472,
+          "same_time_top20_overlap": 4.1667
+        },
+        "als": {
+          "recent_target_hits": 2.125,
+          "old_target_hits": 1.4306,
+          "recent_hit": 0.75,
+          "old_hit": 0.4306,
+          "recent_recall": 0.0425,
+          "recent_ndcg_proxy": 0.1101,
+          "timestamp_swap_overlap": 6.6389,
+          "swapped_old_target_hits": 3.1944,
+          "same_time_top20_overlap": 11.4306
+        },
+        "warm_mix": {
+          "recent_target_hits": 2.625,
+          "old_target_hits": 0.2639,
+          "recent_hit": 0.8333,
+          "old_hit": 0.125,
+          "recent_recall": 0.0525,
+          "recent_ndcg_proxy": 0.1272,
+          "timestamp_swap_overlap": 1.5,
+          "swapped_old_target_hits": 2.9583,
+          "same_time_top20_overlap": 6.6111
+        }
+      },
+      "tail_slot": null,
+      "cpu_ms_p95": {
+        "baseline": 19.456,
+        "candidate": 20.022
+      }
+    },
+    "floor_025": {
+      "n": 72,
+      "seed": 20261224,
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.8611,
+          "old_target_hits": 1.7361,
+          "recent_hit": 0.375,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0172,
+          "recent_ndcg_proxy": 0.0524,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.7361,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.6667,
+          "recent_hit": 0.3194,
+          "old_hit": 0.75,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0356,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.6667,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 2.3611,
+          "recent_hit": 0.4444,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0567,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.3611,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.9028,
+          "old_target_hits": 2.4306,
+          "recent_hit": 0.3333,
+          "old_hit": 0.75,
+          "recent_recall": 0.0181,
+          "recent_ndcg_proxy": 0.0507,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.4306,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 1.7361,
+          "old_target_hits": 1.0,
+          "recent_hit": 0.6806,
+          "old_hit": 0.3472,
+          "recent_recall": 0.0347,
+          "recent_ndcg_proxy": 0.0918,
+          "timestamp_swap_overlap": 7.4306,
+          "swapped_old_target_hits": 2.2083,
+          "same_time_top20_overlap": 12.5972
+        },
+        "multvae": {
+          "recent_target_hits": 1.5694,
+          "old_target_hits": 1.5972,
+          "recent_hit": 0.5972,
+          "old_hit": 0.4306,
+          "recent_recall": 0.0314,
+          "recent_ndcg_proxy": 0.079,
+          "timestamp_swap_overlap": 5.9583,
+          "swapped_old_target_hits": 3.2083,
+          "same_time_top20_overlap": 10.625
+        },
+        "als": {
+          "recent_target_hits": 1.5278,
+          "old_target_hits": 2.0139,
+          "recent_hit": 0.5694,
+          "old_hit": 0.5417,
+          "recent_recall": 0.0306,
+          "recent_ndcg_proxy": 0.0831,
+          "timestamp_swap_overlap": 12.0833,
+          "swapped_old_target_hits": 2.7222,
+          "same_time_top20_overlap": 15.25
+        },
+        "warm_mix": {
+          "recent_target_hits": 1.8056,
+          "old_target_hits": 1.5556,
+          "recent_hit": 0.6111,
+          "old_hit": 0.4583,
+          "recent_recall": 0.0361,
+          "recent_ndcg_proxy": 0.0946,
+          "timestamp_swap_overlap": 7.5972,
+          "swapped_old_target_hits": 2.9861,
+          "same_time_top20_overlap": 12.5139
+        }
+      },
+      "tail_slot": null,
+      "cpu_ms_p95": {
+        "baseline": 20.63,
+        "candidate": 19.853
+      }
+    },
+    "floor_050": {
+      "n": 72,
+      "seed": 20261224,
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.8611,
+          "old_target_hits": 1.7361,
+          "recent_hit": 0.375,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0172,
+          "recent_ndcg_proxy": 0.0524,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.7361,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.6667,
+          "recent_hit": 0.3194,
+          "old_hit": 0.75,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0356,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.6667,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 2.3611,
+          "recent_hit": 0.4444,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0567,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.3611,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.9028,
+          "old_target_hits": 2.4306,
+          "recent_hit": 0.3333,
+          "old_hit": 0.75,
+          "recent_recall": 0.0181,
+          "recent_ndcg_proxy": 0.0507,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.4306,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 1.2917,
+          "old_target_hits": 1.4028,
+          "recent_hit": 0.5139,
+          "old_hit": 0.5417,
+          "recent_recall": 0.0258,
+          "recent_ndcg_proxy": 0.071,
+          "timestamp_swap_overlap": 12.7778,
+          "swapped_old_target_hits": 2.0556,
+          "same_time_top20_overlap": 16.3333
+        },
+        "multvae": {
+          "recent_target_hits": 1.2083,
+          "old_target_hits": 1.9861,
+          "recent_hit": 0.4861,
+          "old_hit": 0.5556,
+          "recent_recall": 0.0242,
+          "recent_ndcg_proxy": 0.06,
+          "timestamp_swap_overlap": 9.2778,
+          "swapped_old_target_hits": 3.1806,
+          "same_time_top20_overlap": 13.9722
+        },
+        "als": {
+          "recent_target_hits": 1.2917,
+          "old_target_hits": 2.1528,
+          "recent_hit": 0.5278,
+          "old_hit": 0.6111,
+          "recent_recall": 0.0258,
+          "recent_ndcg_proxy": 0.0721,
+          "timestamp_swap_overlap": 15.6389,
+          "swapped_old_target_hits": 2.5139,
+          "same_time_top20_overlap": 17.4583
+        },
+        "warm_mix": {
+          "recent_target_hits": 1.3611,
+          "old_target_hits": 1.9306,
+          "recent_hit": 0.5,
+          "old_hit": 0.5417,
+          "recent_recall": 0.0272,
+          "recent_ndcg_proxy": 0.0718,
+          "timestamp_swap_overlap": 12.2222,
+          "swapped_old_target_hits": 2.7917,
+          "same_time_top20_overlap": 15.8056
+        }
+      },
+      "tail_slot": null,
+      "cpu_ms_p95": {
+        "baseline": 23.636,
+        "candidate": 24.855
+      }
+    },
+    "floor_075": {
+      "n": 72,
+      "seed": 20261224,
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.8611,
+          "old_target_hits": 1.7361,
+          "recent_hit": 0.375,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0172,
+          "recent_ndcg_proxy": 0.0524,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.7361,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.6667,
+          "recent_hit": 0.3194,
+          "old_hit": 0.75,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0356,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.6667,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 2.3611,
+          "recent_hit": 0.4444,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0567,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.3611,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.9028,
+          "old_target_hits": 2.4306,
+          "recent_hit": 0.3333,
+          "old_hit": 0.75,
+          "recent_recall": 0.0181,
+          "recent_ndcg_proxy": 0.0507,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.4306,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 1.5972,
+          "recent_hit": 0.4306,
+          "old_hit": 0.6111,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0592,
+          "timestamp_swap_overlap": 16.7222,
+          "swapped_old_target_hits": 1.9028,
+          "same_time_top20_overlap": 18.4028
+        },
+        "multvae": {
+          "recent_target_hits": 0.9306,
+          "old_target_hits": 2.3056,
+          "recent_hit": 0.4028,
+          "old_hit": 0.6389,
+          "recent_recall": 0.0186,
+          "recent_ndcg_proxy": 0.0468,
+          "timestamp_swap_overlap": 14.2639,
+          "swapped_old_target_hits": 2.9167,
+          "same_time_top20_overlap": 17.1667
+        },
+        "als": {
+          "recent_target_hits": 1.0972,
+          "old_target_hits": 2.25,
+          "recent_hit": 0.4722,
+          "old_hit": 0.6528,
+          "recent_recall": 0.0219,
+          "recent_ndcg_proxy": 0.0619,
+          "timestamp_swap_overlap": 18.125,
+          "swapped_old_target_hits": 2.4167,
+          "same_time_top20_overlap": 18.9444
+        },
+        "warm_mix": {
+          "recent_target_hits": 1.0972,
+          "old_target_hits": 2.2639,
+          "recent_hit": 0.375,
+          "old_hit": 0.6806,
+          "recent_recall": 0.0219,
+          "recent_ndcg_proxy": 0.0599,
+          "timestamp_swap_overlap": 16.125,
+          "swapped_old_target_hits": 2.5833,
+          "same_time_top20_overlap": 18.0278
+        }
+      },
+      "tail_slot": null,
+      "cpu_ms_p95": {
+        "baseline": 22.032,
+        "candidate": 20.865
+      }
+    },
+    "one_tail_rank140": {
+      "n": 72,
+      "seed": 20261224,
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.8611,
+          "old_target_hits": 1.7361,
+          "recent_hit": 0.375,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0172,
+          "recent_ndcg_proxy": 0.0524,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.7361,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.6667,
+          "recent_hit": 0.3194,
+          "old_hit": 0.75,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0356,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.6667,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 2.3611,
+          "recent_hit": 0.4444,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0567,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.3611,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.9028,
+          "old_target_hits": 2.4306,
+          "recent_hit": 0.3333,
+          "old_hit": 0.75,
+          "recent_recall": 0.0181,
+          "recent_ndcg_proxy": 0.0507,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.4306,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 2.2778,
+          "old_target_hits": 0.1667,
+          "recent_hit": 0.8056,
+          "old_hit": 0.0694,
+          "recent_recall": 0.0456,
+          "recent_ndcg_proxy": 0.1132,
+          "timestamp_swap_overlap": 1.3333,
+          "swapped_old_target_hits": 2.3472,
+          "same_time_top20_overlap": 7.8056
+        },
+        "multvae": {
+          "recent_target_hits": 2.5972,
+          "old_target_hits": 0.2778,
+          "recent_hit": 0.9306,
+          "old_hit": 0.1389,
+          "recent_recall": 0.0519,
+          "recent_ndcg_proxy": 0.1306,
+          "timestamp_swap_overlap": 0.8194,
+          "swapped_old_target_hits": 3.3472,
+          "same_time_top20_overlap": 4.1667
+        },
+        "als": {
+          "recent_target_hits": 2.125,
+          "old_target_hits": 1.4306,
+          "recent_hit": 0.75,
+          "old_hit": 0.4306,
+          "recent_recall": 0.0425,
+          "recent_ndcg_proxy": 0.1101,
+          "timestamp_swap_overlap": 6.6389,
+          "swapped_old_target_hits": 3.1944,
+          "same_time_top20_overlap": 11.4306
+        },
+        "warm_mix": {
+          "recent_target_hits": 2.625,
+          "old_target_hits": 0.2639,
+          "recent_hit": 0.8333,
+          "old_hit": 0.125,
+          "recent_recall": 0.0525,
+          "recent_ndcg_proxy": 0.1272,
+          "timestamp_swap_overlap": 1.5,
+          "swapped_old_target_hits": 2.9583,
+          "same_time_top20_overlap": 6.6111
+        }
+      },
+      "tail_slot": {
+        "n": 72,
+        "changed": 0.4444,
+        "recent_hit": 0.3611,
+        "old_hit": 0.75,
+        "recent_target_hits": 0.9444,
+        "old_target_hits": 2.4028,
+        "recent_ndcg_proxy": 0.0521,
+        "overlap": 19.5556
+      },
+      "cpu_ms_p95": {
+        "baseline": 20.568,
+        "candidate": 21.041
+      }
+    },
+    "one_tail_rank500": {
+      "n": 72,
+      "seed": 20261224,
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.8611,
+          "old_target_hits": 1.7361,
+          "recent_hit": 0.375,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0172,
+          "recent_ndcg_proxy": 0.0524,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.7361,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.6667,
+          "recent_hit": 0.3194,
+          "old_hit": 0.75,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0356,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.6667,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 2.3611,
+          "recent_hit": 0.4444,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0567,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.3611,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.9028,
+          "old_target_hits": 2.4306,
+          "recent_hit": 0.3333,
+          "old_hit": 0.75,
+          "recent_recall": 0.0181,
+          "recent_ndcg_proxy": 0.0507,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.4306,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 2.2778,
+          "old_target_hits": 0.1667,
+          "recent_hit": 0.8056,
+          "old_hit": 0.0694,
+          "recent_recall": 0.0456,
+          "recent_ndcg_proxy": 0.1132,
+          "timestamp_swap_overlap": 1.3333,
+          "swapped_old_target_hits": 2.3472,
+          "same_time_top20_overlap": 7.8056
+        },
+        "multvae": {
+          "recent_target_hits": 2.5972,
+          "old_target_hits": 0.2778,
+          "recent_hit": 0.9306,
+          "old_hit": 0.1389,
+          "recent_recall": 0.0519,
+          "recent_ndcg_proxy": 0.1306,
+          "timestamp_swap_overlap": 0.8194,
+          "swapped_old_target_hits": 3.3472,
+          "same_time_top20_overlap": 4.1667
+        },
+        "als": {
+          "recent_target_hits": 2.125,
+          "old_target_hits": 1.4306,
+          "recent_hit": 0.75,
+          "old_hit": 0.4306,
+          "recent_recall": 0.0425,
+          "recent_ndcg_proxy": 0.1101,
+          "timestamp_swap_overlap": 6.6389,
+          "swapped_old_target_hits": 3.1944,
+          "same_time_top20_overlap": 11.4306
+        },
+        "warm_mix": {
+          "recent_target_hits": 2.625,
+          "old_target_hits": 0.2639,
+          "recent_hit": 0.8333,
+          "old_hit": 0.125,
+          "recent_recall": 0.0525,
+          "recent_ndcg_proxy": 0.1272,
+          "timestamp_swap_overlap": 1.5,
+          "swapped_old_target_hits": 2.9583,
+          "same_time_top20_overlap": 6.6111
+        }
+      },
+      "tail_slot": {
+        "n": 72,
+        "changed": 0.6528,
+        "recent_hit": 0.3611,
+        "old_hit": 0.75,
+        "recent_target_hits": 0.9444,
+        "old_target_hits": 2.3194,
+        "recent_ndcg_proxy": 0.0521,
+        "overlap": 19.3472
+      },
+      "cpu_ms_p95": {
+        "baseline": 21.435,
+        "candidate": 25.626
+      }
+    },
+    "two_tail": {
+      "n": 72,
+      "seed": 20261224,
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.8611,
+          "old_target_hits": 1.7361,
+          "recent_hit": 0.375,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0172,
+          "recent_ndcg_proxy": 0.0524,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.7361,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.6667,
+          "recent_hit": 0.3194,
+          "old_hit": 0.75,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0356,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.6667,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 1.0417,
+          "old_target_hits": 2.3611,
+          "recent_hit": 0.4444,
+          "old_hit": 0.6667,
+          "recent_recall": 0.0208,
+          "recent_ndcg_proxy": 0.0567,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.3611,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.9028,
+          "old_target_hits": 2.4306,
+          "recent_hit": 0.3333,
+          "old_hit": 0.75,
+          "recent_recall": 0.0181,
+          "recent_ndcg_proxy": 0.0507,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.4306,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 2.2778,
+          "old_target_hits": 0.1667,
+          "recent_hit": 0.8056,
+          "old_hit": 0.0694,
+          "recent_recall": 0.0456,
+          "recent_ndcg_proxy": 0.1132,
+          "timestamp_swap_overlap": 1.3333,
+          "swapped_old_target_hits": 2.3472,
+          "same_time_top20_overlap": 7.8056
+        },
+        "multvae": {
+          "recent_target_hits": 2.5972,
+          "old_target_hits": 0.2778,
+          "recent_hit": 0.9306,
+          "old_hit": 0.1389,
+          "recent_recall": 0.0519,
+          "recent_ndcg_proxy": 0.1306,
+          "timestamp_swap_overlap": 0.8194,
+          "swapped_old_target_hits": 3.3472,
+          "same_time_top20_overlap": 4.1667
+        },
+        "als": {
+          "recent_target_hits": 2.125,
+          "old_target_hits": 1.4306,
+          "recent_hit": 0.75,
+          "old_hit": 0.4306,
+          "recent_recall": 0.0425,
+          "recent_ndcg_proxy": 0.1101,
+          "timestamp_swap_overlap": 6.6389,
+          "swapped_old_target_hits": 3.1944,
+          "same_time_top20_overlap": 11.4306
+        },
+        "warm_mix": {
+          "recent_target_hits": 2.625,
+          "old_target_hits": 0.2639,
+          "recent_hit": 0.8333,
+          "old_hit": 0.125,
+          "recent_recall": 0.0525,
+          "recent_ndcg_proxy": 0.1272,
+          "timestamp_swap_overlap": 1.5,
+          "swapped_old_target_hits": 2.9583,
+          "same_time_top20_overlap": 6.6111
+        }
+      },
+      "tail_slot": {
+        "n": 72,
+        "changed": 0.6667,
+        "recent_hit": 0.4444,
+        "old_hit": 0.75,
+        "recent_target_hits": 1.0417,
+        "old_target_hits": 2.1944,
+        "recent_ndcg_proxy": 0.0553,
+        "overlap": 18.7361
+      },
+      "cpu_ms_p95": {
+        "baseline": 18.051,
+        "candidate": 17.309
+      }
+    }
+  },
+  "heldout": {
+    "development_anchor_count_excluded": 144,
+    "evaluation_anchor_count": 143,
+    "tail_total_cpu_ms_p95": 50.57,
+    "tail_cap": 0,
+    "tail_slots": 2,
+    "tail_slot": {
+      "n": 72,
+      "changed": 0.6111,
+      "recent_hit": 0.5,
+      "old_hit": 0.7083,
+      "recent_target_hits": 0.9306,
+      "old_target_hits": 2.0278,
+      "recent_ndcg_proxy": 0.0419,
+      "overlap": 18.8472
+    },
+    "tail_by_cohort": {
+      "als/old30_recent30": {
+        "n": 18,
+        "changed": 0.5,
+        "recent_hit": 0.6667,
+        "old_hit": 0.6667,
+        "recent_target_hits": 1.0556,
+        "old_target_hits": 1.3333,
+        "recent_ndcg_proxy": 0.0445,
+        "overlap": 19.1667
+      },
+      "als/old120_recent30": {
+        "n": 18,
+        "changed": 0.8889,
+        "recent_hit": 0.3333,
+        "old_hit": 0.9444,
+        "recent_target_hits": 0.3889,
+        "old_target_hits": 3.0556,
+        "recent_ndcg_proxy": 0.0134,
+        "overlap": 18.2778
+      },
+      "vae/old30_recent30": {
+        "n": 18,
+        "changed": 0.3333,
+        "recent_hit": 0.6111,
+        "old_hit": 0.3889,
+        "recent_target_hits": 1.8333,
+        "old_target_hits": 0.7222,
+        "recent_ndcg_proxy": 0.0939,
+        "overlap": 19.3889
+      },
+      "vae/old120_recent30": {
+        "n": 18,
+        "changed": 0.7222,
+        "recent_hit": 0.3889,
+        "old_hit": 0.8333,
+        "recent_target_hits": 0.4444,
+        "old_target_hits": 3.0,
+        "recent_ndcg_proxy": 0.0157,
+        "overlap": 18.5556
+      }
+    },
+    "source_main": "af9bedd02817c200e4d7fecb42d20cc60a4f3bb7",
+    "seed": 20261225,
+    "half_life_years": 3.0,
+    "floor": 0.0,
+    "model_version": "core30-v3.0.0-fresh202612",
+    "dataset_version": "fanji-fresh-202612-full",
+    "trained_catalog_vector_version": 1796175844012,
+    "pack_verified": true,
+    "artifact_total_bytes": 60895568,
+    "warm_candidates": 14209,
+    "all_trained_rows": 21770,
+    "synthetic_no_real_labels": true,
+    "catalog_verified": false,
+    "missing_timestamp_public_presets_exact": 6,
+    "profiles": 72,
+    "groups": {
+      "als/old30_recent30": {
+        "baseline": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 0.7778,
+              "old_target_hits": 1.0,
+              "recent_hit": 0.4444,
+              "old_hit": 0.6667,
+              "recent_recall": 0.0156,
+              "recent_ndcg_proxy": 0.0355,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 1.0,
+              "same_time_top20_overlap": 20.0
+            },
+            "multvae": {
+              "recent_target_hits": 1.1111,
+              "old_target_hits": 1.6111,
+              "recent_hit": 0.5556,
+              "old_hit": 0.7778,
+              "recent_recall": 0.0222,
+              "recent_ndcg_proxy": 0.0634,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 1.6111,
+              "same_time_top20_overlap": 20.0
+            },
+            "als": {
+              "recent_target_hits": 1.1111,
+              "old_target_hits": 1.6111,
+              "recent_hit": 0.5556,
+              "old_hit": 0.6667,
+              "recent_recall": 0.0222,
+              "recent_ndcg_proxy": 0.0577,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 1.6111,
+              "same_time_top20_overlap": 20.0
+            },
+            "warm_mix": {
+              "recent_target_hits": 1.0,
+              "old_target_hits": 1.4444,
+              "recent_hit": 0.6667,
+              "old_hit": 0.7222,
+              "recent_recall": 0.02,
+              "recent_ndcg_proxy": 0.0427,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 1.4444,
+              "same_time_top20_overlap": 20.0
+            }
+          }
+        },
+        "candidate": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 1.6111,
+              "old_target_hits": 0.0,
+              "recent_hit": 0.8889,
+              "old_hit": 0.0,
+              "recent_recall": 0.0322,
+              "recent_ndcg_proxy": 0.0756,
+              "timestamp_swap_overlap": 0.1667,
+              "swapped_old_target_hits": 1.8889,
+              "same_time_top20_overlap": 8.1667
+            },
+            "multvae": {
+              "recent_target_hits": 2.0556,
+              "old_target_hits": 0.0,
+              "recent_hit": 0.9444,
+              "old_hit": 0.0,
+              "recent_recall": 0.0411,
+              "recent_ndcg_proxy": 0.1008,
+              "timestamp_swap_overlap": 0.0,
+              "swapped_old_target_hits": 2.3333,
+              "same_time_top20_overlap": 6.2222
+            },
+            "als": {
+              "recent_target_hits": 3.0,
+              "old_target_hits": 0.1667,
+              "recent_hit": 1.0,
+              "old_hit": 0.1667,
+              "recent_recall": 0.06,
+              "recent_ndcg_proxy": 0.1339,
+              "timestamp_swap_overlap": 1.2778,
+              "swapped_old_target_hits": 2.3889,
+              "same_time_top20_overlap": 7.8333
+            },
+            "warm_mix": {
+              "recent_target_hits": 1.9444,
+              "old_target_hits": 0.0,
+              "recent_hit": 0.8889,
+              "old_hit": 0.0,
+              "recent_recall": 0.0389,
+              "recent_ndcg_proxy": 0.0951,
+              "timestamp_swap_overlap": 0.0,
+              "swapped_old_target_hits": 2.2222,
+              "same_time_top20_overlap": 7.2778
+            }
+          }
+        }
+      },
+      "als/old120_recent30": {
+        "baseline": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 0.2222,
+              "old_target_hits": 3.0556,
+              "recent_hit": 0.1111,
+              "old_hit": 0.9444,
+              "recent_recall": 0.0044,
+              "recent_ndcg_proxy": 0.0073,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 3.0556,
+              "same_time_top20_overlap": 20.0
+            },
+            "multvae": {
+              "recent_target_hits": 0.0,
+              "old_target_hits": 3.7778,
+              "recent_hit": 0.0,
+              "old_hit": 1.0,
+              "recent_recall": 0.0,
+              "recent_ndcg_proxy": 0.0,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 3.7778,
+              "same_time_top20_overlap": 20.0
+            },
+            "als": {
+              "recent_target_hits": 0.1667,
+              "old_target_hits": 3.2222,
+              "recent_hit": 0.1667,
+              "old_hit": 1.0,
+              "recent_recall": 0.0033,
+              "recent_ndcg_proxy": 0.0086,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 3.2222,
+              "same_time_top20_overlap": 20.0
+            },
+            "warm_mix": {
+              "recent_target_hits": 0.0556,
+              "old_target_hits": 3.3889,
+              "recent_hit": 0.0556,
+              "old_hit": 0.9444,
+              "recent_recall": 0.0011,
+              "recent_ndcg_proxy": 0.0025,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 3.3889,
+              "same_time_top20_overlap": 20.0
+            }
+          }
+        },
+        "candidate": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 2.6111,
+              "old_target_hits": 0.6667,
+              "recent_hit": 0.8889,
+              "old_hit": 0.3333,
+              "recent_recall": 0.0522,
+              "recent_ndcg_proxy": 0.1292,
+              "timestamp_swap_overlap": 3.7778,
+              "swapped_old_target_hits": 3.0,
+              "same_time_top20_overlap": 4.5
+            },
+            "multvae": {
+              "recent_target_hits": 2.3889,
+              "old_target_hits": 0.8889,
+              "recent_hit": 0.7778,
+              "old_hit": 0.3333,
+              "recent_recall": 0.0478,
+              "recent_ndcg_proxy": 0.1118,
+              "timestamp_swap_overlap": 2.9444,
+              "swapped_old_target_hits": 3.6111,
+              "same_time_top20_overlap": 3.5556
+            },
+            "als": {
+              "recent_target_hits": 0.9444,
+              "old_target_hits": 2.4444,
+              "recent_hit": 0.3889,
+              "old_hit": 0.8333,
+              "recent_recall": 0.0189,
+              "recent_ndcg_proxy": 0.0428,
+              "timestamp_swap_overlap": 11.6667,
+              "swapped_old_target_hits": 3.1667,
+              "same_time_top20_overlap": 13.5556
+            },
+            "warm_mix": {
+              "recent_target_hits": 2.6667,
+              "old_target_hits": 1.1667,
+              "recent_hit": 0.8333,
+              "old_hit": 0.4444,
+              "recent_recall": 0.0533,
+              "recent_ndcg_proxy": 0.1387,
+              "timestamp_swap_overlap": 4.5,
+              "swapped_old_target_hits": 3.6111,
+              "same_time_top20_overlap": 4.8889
+            }
+          }
+        }
+      },
+      "vae/old30_recent30": {
+        "baseline": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 1.4444,
+              "old_target_hits": 0.7222,
+              "recent_hit": 0.5,
+              "old_hit": 0.5,
+              "recent_recall": 0.0289,
+              "recent_ndcg_proxy": 0.075,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 0.7222,
+              "same_time_top20_overlap": 20.0
+            },
+            "multvae": {
+              "recent_target_hits": 1.6111,
+              "old_target_hits": 0.7222,
+              "recent_hit": 0.5556,
+              "old_hit": 0.3889,
+              "recent_recall": 0.0322,
+              "recent_ndcg_proxy": 0.0909,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 0.7222,
+              "same_time_top20_overlap": 20.0
+            },
+            "als": {
+              "recent_target_hits": 1.7778,
+              "old_target_hits": 1.5,
+              "recent_hit": 0.5556,
+              "old_hit": 0.5556,
+              "recent_recall": 0.0356,
+              "recent_ndcg_proxy": 0.0963,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 1.5,
+              "same_time_top20_overlap": 20.0
+            },
+            "warm_mix": {
+              "recent_target_hits": 1.7778,
+              "old_target_hits": 0.7778,
+              "recent_hit": 0.5556,
+              "old_hit": 0.3889,
+              "recent_recall": 0.0356,
+              "recent_ndcg_proxy": 0.0921,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 0.7778,
+              "same_time_top20_overlap": 20.0
+            }
+          }
+        },
+        "candidate": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 2.0556,
+              "old_target_hits": 0.0556,
+              "recent_hit": 0.7778,
+              "old_hit": 0.0556,
+              "recent_recall": 0.0411,
+              "recent_ndcg_proxy": 0.1013,
+              "timestamp_swap_overlap": 1.8889,
+              "swapped_old_target_hits": 1.5,
+              "same_time_top20_overlap": 12.2222
+            },
+            "multvae": {
+              "recent_target_hits": 2.5556,
+              "old_target_hits": 0.0,
+              "recent_hit": 0.8889,
+              "old_hit": 0.0,
+              "recent_recall": 0.0511,
+              "recent_ndcg_proxy": 0.1263,
+              "timestamp_swap_overlap": 0.1667,
+              "swapped_old_target_hits": 2.0556,
+              "same_time_top20_overlap": 8.2222
+            },
+            "als": {
+              "recent_target_hits": 2.3333,
+              "old_target_hits": 0.8333,
+              "recent_hit": 0.7222,
+              "old_hit": 0.2778,
+              "recent_recall": 0.0467,
+              "recent_ndcg_proxy": 0.1263,
+              "timestamp_swap_overlap": 6.5556,
+              "swapped_old_target_hits": 1.8333,
+              "same_time_top20_overlap": 13.3333
+            },
+            "warm_mix": {
+              "recent_target_hits": 2.6111,
+              "old_target_hits": 0.0556,
+              "recent_hit": 0.8889,
+              "old_hit": 0.0556,
+              "recent_recall": 0.0522,
+              "recent_ndcg_proxy": 0.1338,
+              "timestamp_swap_overlap": 1.2778,
+              "swapped_old_target_hits": 2.0,
+              "same_time_top20_overlap": 11.0
+            }
+          }
+        }
+      },
+      "vae/old120_recent30": {
+        "baseline": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 0.2222,
+              "old_target_hits": 2.5556,
+              "recent_hit": 0.1111,
+              "old_hit": 0.6667,
+              "recent_recall": 0.0044,
+              "recent_ndcg_proxy": 0.0151,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 2.5556,
+              "same_time_top20_overlap": 20.0
+            },
+            "multvae": {
+              "recent_target_hits": 0.0,
+              "old_target_hits": 3.3889,
+              "recent_hit": 0.0,
+              "old_hit": 0.8889,
+              "recent_recall": 0.0,
+              "recent_ndcg_proxy": 0.0,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 3.3889,
+              "same_time_top20_overlap": 20.0
+            },
+            "als": {
+              "recent_target_hits": 0.5,
+              "old_target_hits": 2.3889,
+              "recent_hit": 0.2222,
+              "old_hit": 0.7778,
+              "recent_recall": 0.01,
+              "recent_ndcg_proxy": 0.0232,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 2.3889,
+              "same_time_top20_overlap": 20.0
+            },
+            "warm_mix": {
+              "recent_target_hits": 0.0556,
+              "old_target_hits": 3.2222,
+              "recent_hit": 0.0556,
+              "old_hit": 0.8333,
+              "recent_recall": 0.0011,
+              "recent_ndcg_proxy": 0.0031,
+              "timestamp_swap_overlap": 20.0,
+              "swapped_old_target_hits": 3.2222,
+              "same_time_top20_overlap": 20.0
+            }
+          }
+        },
+        "candidate": {
+          "n": 18,
+          "metrics": {
+            "edlae": {
+              "recent_target_hits": 2.4444,
+              "old_target_hits": 1.0556,
+              "recent_hit": 0.7222,
+              "old_hit": 0.2778,
+              "recent_recall": 0.0489,
+              "recent_ndcg_proxy": 0.1322,
+              "timestamp_swap_overlap": 4.2778,
+              "swapped_old_target_hits": 2.7222,
+              "same_time_top20_overlap": 7.7222
+            },
+            "multvae": {
+              "recent_target_hits": 2.2222,
+              "old_target_hits": 0.6111,
+              "recent_hit": 0.7778,
+              "old_hit": 0.2222,
+              "recent_recall": 0.0444,
+              "recent_ndcg_proxy": 0.1188,
+              "timestamp_swap_overlap": 1.9444,
+              "swapped_old_target_hits": 3.5556,
+              "same_time_top20_overlap": 2.4444
+            },
+            "als": {
+              "recent_target_hits": 1.6667,
+              "old_target_hits": 2.0556,
+              "recent_hit": 0.6667,
+              "old_hit": 0.5556,
+              "recent_recall": 0.0333,
+              "recent_ndcg_proxy": 0.0692,
+              "timestamp_swap_overlap": 7.3889,
+              "swapped_old_target_hits": 3.1111,
+              "same_time_top20_overlap": 11.0
+            },
+            "warm_mix": {
+              "recent_target_hits": 2.4444,
+              "old_target_hits": 1.3333,
+              "recent_hit": 0.7778,
+              "old_hit": 0.2778,
+              "recent_recall": 0.0489,
+              "recent_ndcg_proxy": 0.138,
+              "timestamp_swap_overlap": 4.2222,
+              "swapped_old_target_hits": 3.2222,
+              "same_time_top20_overlap": 5.0556
+            }
+          }
+        }
+      }
+    },
+    "overall": {
+      "baseline": {
+        "edlae": {
+          "recent_target_hits": 0.6667,
+          "old_target_hits": 1.8333,
+          "recent_hit": 0.2917,
+          "old_hit": 0.6944,
+          "recent_recall": 0.0133,
+          "recent_ndcg_proxy": 0.0332,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 1.8333,
+          "same_time_top20_overlap": 20.0
+        },
+        "multvae": {
+          "recent_target_hits": 0.6806,
+          "old_target_hits": 2.375,
+          "recent_hit": 0.2778,
+          "old_hit": 0.7639,
+          "recent_recall": 0.0136,
+          "recent_ndcg_proxy": 0.0386,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.375,
+          "same_time_top20_overlap": 20.0
+        },
+        "als": {
+          "recent_target_hits": 0.8889,
+          "old_target_hits": 2.1806,
+          "recent_hit": 0.375,
+          "old_hit": 0.75,
+          "recent_recall": 0.0178,
+          "recent_ndcg_proxy": 0.0464,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.1806,
+          "same_time_top20_overlap": 20.0
+        },
+        "warm_mix": {
+          "recent_target_hits": 0.7222,
+          "old_target_hits": 2.2083,
+          "recent_hit": 0.3333,
+          "old_hit": 0.7222,
+          "recent_recall": 0.0144,
+          "recent_ndcg_proxy": 0.0351,
+          "timestamp_swap_overlap": 20.0,
+          "swapped_old_target_hits": 2.2083,
+          "same_time_top20_overlap": 20.0
+        }
+      },
+      "candidate": {
+        "edlae": {
+          "recent_target_hits": 2.1806,
+          "old_target_hits": 0.4444,
+          "recent_hit": 0.8194,
+          "old_hit": 0.1667,
+          "recent_recall": 0.0436,
+          "recent_ndcg_proxy": 0.1096,
+          "timestamp_swap_overlap": 2.5278,
+          "swapped_old_target_hits": 2.2778,
+          "same_time_top20_overlap": 8.1528
+        },
+        "multvae": {
+          "recent_target_hits": 2.3056,
+          "old_target_hits": 0.375,
+          "recent_hit": 0.8472,
+          "old_hit": 0.1389,
+          "recent_recall": 0.0461,
+          "recent_ndcg_proxy": 0.1144,
+          "timestamp_swap_overlap": 1.2639,
+          "swapped_old_target_hits": 2.8889,
+          "same_time_top20_overlap": 5.1111
+        },
+        "als": {
+          "recent_target_hits": 1.9861,
+          "old_target_hits": 1.375,
+          "recent_hit": 0.6944,
+          "old_hit": 0.4583,
+          "recent_recall": 0.0397,
+          "recent_ndcg_proxy": 0.093,
+          "timestamp_swap_overlap": 6.7222,
+          "swapped_old_target_hits": 2.625,
+          "same_time_top20_overlap": 11.4306
+        },
+        "warm_mix": {
+          "recent_target_hits": 2.4167,
+          "old_target_hits": 0.6389,
+          "recent_hit": 0.8472,
+          "old_hit": 0.1944,
+          "recent_recall": 0.0483,
+          "recent_ndcg_proxy": 0.1264,
+          "timestamp_swap_overlap": 2.5,
+          "swapped_old_target_hits": 2.7639,
+          "same_time_top20_overlap": 7.0556
+        }
+      }
+    },
+    "cpu_ms_p95": {
+      "baseline": 23.976,
+      "candidate": 23.963
+    },
+    "numpy": "2.3.5"
+  },
+  "repeat_identical_rank_proxy_metrics": true,
+  "repeat_timing": {
+    "cpu_ms_p95": {
+      "baseline": 19.671,
+      "candidate": 21.356
+    },
+    "tail_total_cpu_ms_p95": 44.068
+  },
+  "observed_asset_status": {
+    "web_lab_html": 200,
+    "status": 522,
+    "presets": 522,
+    "feedback_stats": 522,
+    "manifest": 200,
+    "base": 404,
+    "cdn_manifest": 503,
+    "catalog_manifest_vector_version": 1796781499096,
+    "catalog_manifest_sha256": "62eedf59b37e8871ec850701d3b37165634f2d92890748888927db2adc126383",
+    "catalog_download_verified": false,
+    "model_tar_sha256": "0cbf317e2a515f6742e946c87ec02ddbedb24517c7d1c71a1f7305902426b380",
+    "model_manifest_equals_repository": true
+  }
+}
