@@ -151,6 +151,8 @@ def benchmark_engine(
                 exists_mask=exists_mask,
                 c23_scores=c23_sc_map[u.user_idx],
                 c23_profile=c23_prof_map[u.user_idx],
+                timestamps=u.history_timestamps,
+                now_ts=u.eval_now_ts,
                 **cfg,
             )
             recs[u.user_idx] = r_list
@@ -206,8 +208,8 @@ def benchmark_engine(
     # Determinism verification on 20 users (must be 100% bit-identical on repeated calls)
     det_ok = True
     for u in eval_users[:20]:
-        r1, _ = engine.recommend_one(u.history, top_k=20, budget=300, is_new_item=is_new_item, is_niche_item=is_niche_item, exists_mask=exists_mask, c23_scores=c23_sc_map[u.user_idx], c23_profile=c23_prof_map[u.user_idx], use_pareto=True)
-        r2, _ = engine.recommend_one(u.history, top_k=20, budget=300, is_new_item=is_new_item, is_niche_item=is_niche_item, exists_mask=exists_mask, c23_scores=c23_sc_map[u.user_idx], c23_profile=c23_prof_map[u.user_idx], use_pareto=True)
+        r1, _ = engine.recommend_one(u.history, top_k=20, budget=300, is_new_item=is_new_item, is_niche_item=is_niche_item, exists_mask=exists_mask, c23_scores=c23_sc_map[u.user_idx], c23_profile=c23_prof_map[u.user_idx], use_pareto=True, timestamps=u.history_timestamps, now_ts=u.eval_now_ts)
+        r2, _ = engine.recommend_one(u.history, top_k=20, budget=300, is_new_item=is_new_item, is_niche_item=is_niche_item, exists_mask=exists_mask, c23_scores=c23_sc_map[u.user_idx], c23_profile=c23_prof_map[u.user_idx], use_pareto=True, timestamps=u.history_timestamps, now_ts=u.eval_now_ts)
         if r1 != r2:
             det_ok = False
             break

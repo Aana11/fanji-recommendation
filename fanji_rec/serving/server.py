@@ -671,28 +671,14 @@ def _build_history_from_collections(
     collections: List[dict],
     catalog: Catalog,
 ) -> Tuple[List[Tuple[int, int, float]], List[float], dict]:
-    # Sort non-private entries newest-first (when timestamps exist) before applying the 600-item modeling cap;
-    # callers still exclude every valid received entry outside the cap.
-    candidates: List[Tuple[float, int, dict]] = []
+    # Filter invalid/private/NSFW/unmapped rows and deduplicate by catalog idx before applying
+    # the 600-item modeling cap; callers still exclude every valid received entry outside the cap.
+    deduped: Dict[int, Tuple[float, int, int, float]] = {}
     has_any_ts = False
+    dropped_unmapped = 0
     for pos, item in enumerate(collections):
         if not isinstance(item, dict) or item.get("private") is True or item.get("isPrivate") is True:
             continue
-        ts = normalize_timestamp_sec(item.get("updatedAt") or item.get("updated_at") or 0.0)
-        if ts > 0.0:
-            has_any_ts = True
-        candidates.append((ts, pos, item))
-    if len(candidates) > MAX_PROFILE_COLLECTIONS:
-        if has_any_ts:
-            candidates.sort(key=lambda row: (-row[0], row[1]))
-        candidates = candidates[:MAX_PROFILE_COLLECTIONS]
-
-    history: List[Tuple[int, int, float]] = []
-    timestamps: List[float] = []
-    seen: set = set()
-    status_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-    dropped_unmapped = 0
-    for ts, _, item in candidates:
         try:
             sid = int(item.get("subjectId") or item.get("subject_id") or 0)
             st = int(item.get("status") or item.get("type") or 2)
@@ -705,10 +691,31 @@ def _build_history_from_collections(
         if idx < 0 or catalog.subjects[idx].nsfw:
             dropped_unmapped += 1
             continue
-        if idx in seen:
-            continue
-        seen.add(idx)
-        history.append((idx, st, max(0.0, min(10.0, rt))))
+        ts = normalize_timestamp_sec(item.get("updatedAt") or item.get("updated_at") or 0.0)
+        if ts > 0.0:
+            has_any_ts = True
+        clamped_rt = max(0.0, min(10.0, rt))
+        prev = deduped.get(idx)
+        if prev is None or ts > prev[0]:
+            deduped[idx] = (ts, pos, st, clamped_rt)
+
+    rows = [(idx, ts, pos, st, rt) for idx, (ts, pos, st, rt) in deduped.items()]
+    if len(rows) > MAX_PROFILE_COLLECTIONS:
+        if has_any_ts:
+            rows.sort(key=lambda row: (-row[1], row[2]))
+        else:
+            rows.sort(key=lambda row: row[2])
+        rows = rows[:MAX_PROFILE_COLLECTIONS]
+    elif has_any_ts:
+        rows.sort(key=lambda row: (-row[1], row[2]))
+    else:
+        rows.sort(key=lambda row: row[2])
+
+    history: List[Tuple[int, int, float]] = []
+    timestamps: List[float] = []
+    status_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+    for idx, ts, _, st, rt in rows:
+        history.append((idx, st, rt))
         timestamps.append(ts)
         status_counts[st] = status_counts.get(st, 0) + 1
 

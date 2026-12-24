@@ -347,12 +347,29 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertEqual(cold["userProfile"]["matchedAnimeCount"], 0)
             self.assertEqual(len(cold["items"]), 20)
             overflow = cold["items"][0]["subjectId"]
-            excess = [{"subjectId": 900000 + i, "status": 2} for i in range(600)]
-            excess.append({"subjectId": overflow, "status": 1})
+            unmapped_600 = [{"subjectId": 900000 + i, "status": 2} for i in range(600)]
+            _, _, unmapped_only = req_json("POST", "/recommend/v3/recommend",
+                                           {"collections": unmapped_600, "allowColdStart": True})
+            self.assertTrue(unmapped_only["userProfile"]["coldStart"])
+            self.assertEqual(unmapped_only["userProfile"]["matchedAnimeCount"], 0)
+            excess = unmapped_600 + [{"subjectId": overflow, "status": 1}]
             _, _, filtered = req_json("POST", "/recommend/v3/recommend",
                                       {"collections": excess, "allowColdStart": True})
-            self.assertTrue(filtered["userProfile"]["coldStart"])
+            self.assertFalse(filtered["userProfile"]["coldStart"])
+            self.assertEqual(filtered["userProfile"]["matchedAnimeCount"], 1)
             self.assertNotIn(overflow, [card["subjectId"] for card in filtered["items"]])
+
+            # Beyond-cap valid overflow items must still be excluded from recommendations.
+            cap_cols = [
+                {"subjectId": sid, "status": 2, "rating": 9, "updatedAt": 1700001000 + i}
+                for i, sid in enumerate((105, 106, 107, 108, 109))
+            ]
+            cap_cols.append({"subjectId": overflow, "status": 1, "updatedAt": 1700000001})
+            with patch("fanji_rec.serving.server.MAX_PROFILE_COLLECTIONS", 5):
+                _, _, capped = req_json("POST", "/recommend/v3/recommend",
+                                        {"collections": cap_cols, "allowColdStart": True})
+            self.assertEqual(capped["userProfile"]["matchedAnimeCount"], 5)
+            self.assertNotIn(overflow, [card["subjectId"] for card in capped["items"]])
             cover = "https://lain.bgm.tv/r/200/pic/cover/l/ab/cd/149.jpg"
             with patch.object(runtime.cover_lookup, "lookup", return_value={149: cover}) as lookup:
                 st, _, continuation = req_json("GET", "/recommend/v3/catalog/continuations")
@@ -619,13 +636,107 @@ class TestCore30V2AndServing(unittest.TestCase):
         big_cols.extend({"subjectId": 710 + j, "status": 2, "rating": 9, "updatedAt": int((now_s - 10 + j) * 1000)} for j in range(10))
         # Reverse so oldest are first!
         big_cols_unsorted = list(big_cols[:610]) + list(big_cols[610:])
-        h600, ts600, _ = _build_history_from_collections(big_cols_unsorted, cat_620)
+        h600, ts600, stats600 = _build_history_from_collections(big_cols_unsorted, cat_620)
         self.assertEqual(len(h600), 600)
+        self.assertEqual(stats600["matchedAnimeCount"], 600)
         kept_sids = {cat_620.subjects[idx].subject_id for idx, _, _ in h600}
         for j in range(10):
             self.assertIn(710 + j, kept_sids)
         self.assertNotIn(100, kept_sids)
         self.assertLess(max(ts600), 1e11)
+
+        # 4b. Regression: 600 valid mapped items + 60 newer duplicate/unmapped/invalid/NSFW rows -> still keeps all 600 valid items!
+        snap_dup = _write_synthetic_snapshot(self.tmp / "snap_dup_600", list(range(100, 702)), vector_version=7002, nsfw_sids={701})
+        cat_dup = Catalog.load(snap_dup)
+        mixed_660 = []
+        # 20 unmapped, 15 duplicate newer entries of subjectId=100..114, 15 invalid, 10 NSFW (total 60 noise rows with newest ts)
+        for i in range(20):
+            mixed_660.append({"subjectId": 990000 + i, "status": 2, "rating": 9, "updatedAt": int(now_s) + 500 + i})
+        for i in range(15):
+            mixed_660.append({"subjectId": 100 + i, "status": 2, "rating": 10, "updatedAt": int(now_s) + 400 + i})
+        for i in range(15):
+            mixed_660.append({"subjectId": 100 + i, "status": 99, "rating": 8, "updatedAt": int(now_s) + 300 + i})
+        for i in range(10):
+            mixed_660.append({"subjectId": 701, "status": 2, "rating": 8, "updatedAt": int(now_s) + 200 + i})
+        # 600 valid mapped entries (subjectIds 100..699) with older timestamps
+        for i in range(600):
+            mixed_660.append({"subjectId": 100 + i, "status": 2, "rating": 7, "updatedAt": 1700000000 + i})
+        h_mixed, ts_mixed, stats_mixed = _build_history_from_collections(mixed_660, cat_dup)
+        self.assertEqual(len(h_mixed), 600)
+        self.assertEqual(stats_mixed["matchedAnimeCount"], 600)
+        self.assertEqual(stats_mixed["unmappedOrNsfwIgnored"], 30)
+        by_sid = {cat_dup.subjects[idx].subject_id: (st, rt, ts) for (idx, st, rt), ts in zip(h_mixed, ts_mixed)}
+        self.assertEqual(len(by_sid), 600)
+        # Duplicate subjectId=100 kept the newer rating=10 and newer timestamp
+        self.assertEqual(by_sid[100][1], 10.0)
+        self.assertEqual(by_sid[100][2], float(int(now_s) + 400))
+        # Valid non-duplicated subjectId=115 kept rating=7
+        self.assertEqual(by_sid[115][1], 7.0)
+
+        # 4c. Regression: duplicate tags/creators on a subject must not double-count in Core23Engine sparse matvec
+        from fanji_rec.core23 import Core23Engine
+        dup_subjs = []
+        for idx, (sid, tags, creators) in enumerate([
+            (1, ("科幻", "科幻"), ("MAPPA", "MAPPA")),
+            (2, ("科幻", "科幻"), ("MAPPA", "MAPPA")),
+            (3, ("日常",), ("Kyoto Animation",)),
+        ]):
+            dup_subjs.append(SubjectMeta(
+                subject_id=sid, idx=idx, name=f"S{sid}", name_cn=f"测试{sid}",
+                score=8.0, rating_total=1000, rank=10 + idx, nsfw=False,
+                date="2024-01-01", platform="TV", episodes="12",
+                tags=tags, content_tags=tags, meta_tags=(), creators=creators,
+                studio=creators[0], relation_known=True, relation_type="entry",
+                series_key=f"series:{sid}", ip_key=f"ip:{sid}", is_mainline=True,
+                entry_subject_id=sid, predecessor_ids=(), related_ids=(),
+                series_member_ids=(sid,), bayes_quality=0.8,
+            ))
+        vecs_dup = np.zeros((3, DIMENSION), dtype=np.float32)
+        vecs_dup[:, 0] = 1.0
+        cat_dup_tags = Catalog({"vectorVersion": 1, "base": {"sha256": "0" * 64}}, {}, dup_subjs, vecs_dup)
+        c23_dup = Core23Engine(cat_dup_tags)
+        # Verify CSR matrices have no duplicate indices and all nonzeros are 1.0
+        self.assertEqual(c23_dup._tag_mat.nnz, int(np.sum(c23_dup._tag_mat.data == 1.0)))
+        self.assertEqual(len(c23_dup.tag_to_items["科幻"]), 2)
+        self.assertEqual(len(c23_dup.creator_to_items["MAPPA"]), 2)
+        prof_dup = c23_dup.build_profile([(0, 2, 10.0)])
+        # Build legacy-equivalent tag_sum and creator_sum via fancy indexing (which deduplicates indices)
+        t_legacy = np.zeros(cat_dup_tags.n_items, dtype=np.float32)
+        for t, w in prof_dup.tag_affinity.items():
+            t_legacy[c23_dup.tag_to_items[t]] += w
+        c_legacy = np.zeros(cat_dup_tags.n_items, dtype=np.float32)
+        for c, w in prof_dup.creator_affinity.items():
+            c_legacy[c23_dup.creator_to_items[c]] += w
+        t_score_legacy = np.clip(t_legacy / c23_dup.tag_lens, -1.0, 1.0)
+        c_score_legacy = np.clip(c_legacy / c23_dup.creator_lens, -1.0, 1.0)
+        # With rating=10 -> w=1.0, tag_aff["科幻"]=2.0, wait: check exact matvec vs legacy fancy-index equivalence!
+        t_idx_d = [c23_dup._tag_vocab[t] for t, w in prof_dup.tag_affinity.items() if w != 0.0]
+        t_w_d = np.asarray([w for _, w in prof_dup.tag_affinity.items() if w != 0.0], dtype=np.float32)
+        t_sparse = np.asarray(t_w_d @ c23_dup._tag_mat[t_idx_d], dtype=np.float32).ravel()
+        t_score_sparse = np.clip(t_sparse / c23_dup.tag_lens, -1.0, 1.0)
+        c_idx_d = [c23_dup._creator_vocab[c] for c, w in prof_dup.creator_affinity.items() if w != 0.0]
+        c_w_d = np.asarray([w for _, w in prof_dup.creator_affinity.items() if w != 0.0], dtype=np.float32)
+        c_sparse = np.asarray(c_w_d @ c23_dup._creator_mat[c_idx_d], dtype=np.float32).ravel()
+        c_score_sparse = np.clip(c_sparse / c23_dup.creator_lens, -1.0, 1.0)
+        self.assertLess(float(np.max(np.abs(t_score_sparse - t_score_legacy))), 1e-6)
+        self.assertLess(float(np.max(np.abs(c_score_sparse - c_score_legacy))), 1e-6)
+        # Also verify explicit tag_affinity=1.0 -> 1.0/2 = 0.5 (not 1.0)
+        prof_unit = type(prof_dup)(
+            user_vector=prof_dup.user_vector, long_term=prof_dup.long_term, short_term=prof_dup.short_term,
+            recent_strength=0.0, cold_start=False, cluster_vectors=prof_dup.cluster_vectors,
+            cluster_weights=prof_dup.cluster_weights, tag_affinity={"科幻": 1.0}, creator_affinity={"MAPPA": 1.0},
+            source_ids=set(),
+        )
+        t_u = np.asarray(np.asarray([1.0], dtype=np.float32) @ c23_dup._tag_mat[[c23_dup._tag_vocab["科幻"]]], dtype=np.float32).ravel()
+        self.assertAlmostEqual(float((t_u / c23_dup.tag_lens)[1]), 0.5, places=6)
+        sc_unit = c23_dup.score_all(prof_unit, seed=42, include_exploration=False)
+        sc_unit_expected = (
+            c23_dup.W_SEMANTIC * (vecs_dup @ prof_unit.user_vector)
+            + c23_dup.W_TAG * np.array([0.5, 0.5, 0.0], dtype=np.float32)
+            + c23_dup.W_CREATOR * np.array([0.5, 0.5, 0.0], dtype=np.float32)
+            + c23_dup.W_QUALITY * cat_dup_tags.bayes_qualities
+        )
+        self.assertLess(float(np.max(np.abs(sc_unit - sc_unit_expected))), 1e-6)
 
         # 5. EngineRuntime.reload skips incomplete (complete: false) intermediate catalog manifests
         ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)

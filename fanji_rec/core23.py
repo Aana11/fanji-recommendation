@@ -90,9 +90,9 @@ class Core23Engine:
             for c in s.creators:
                 tmp_c.setdefault(c, []).append(i)
         for t, arr in tmp_t.items():
-            self.tag_to_items[t] = np.array(arr, dtype=np.int32)
+            self.tag_to_items[t] = np.unique(np.array(arr, dtype=np.int32))
         for c, arr in tmp_c.items():
-            self.creator_to_items[c] = np.array(arr, dtype=np.int32)
+            self.creator_to_items[c] = np.unique(np.array(arr, dtype=np.int32))
 
         # Precompute sparse CSR incidence matrices for vectorized tag/creator scoring (~2.3 MB)
         self._tag_vocab: Dict[str, int] = {}
