@@ -1,22 +1,80 @@
 """Pure-NumPy user preference weighting and fast ranking utilities (zero PyTorch)."""
 from __future__ import annotations
 
-from typing import List, Set, Tuple
+from typing import List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from .constants import STATUS_COLLECT, STATUS_DOING, STATUS_DROPPED, STATUS_ON_HOLD, STATUS_WISH
 
 
+def normalize_timestamp_sec(raw_ts: float) -> float:
+    """Normalize epoch seconds or milliseconds into finite epoch seconds (0.0 if unknown/invalid)."""
+    try:
+        t = float(raw_ts)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if not np.isfinite(t) or t <= 0.0:
+        return 0.0
+    if 1e11 <= t < 1e15:
+        return t / 1000.0
+    if t >= 1e15:
+        return 0.0
+    return t
+
+
+def relative_recency(
+    history_size: int,
+    timestamps: Optional[Sequence[float]],
+    now_ts: Optional[float],
+    half_life_years: float,
+    floor: float = 0.0,
+) -> Optional[np.ndarray]:
+    """Positive preference decay relative to the user's latest known valid activity timestamp.
+
+    - Auto-normalizes epoch milliseconds to seconds on both `timestamps` and `now_ts`.
+    - Unknown (<=0), invalid, or future (>now_ts) timestamps retain weight 1.0.
+    - Dormant users are never discounted purely for elapsed calendar time since last activity.
+    - Returns None when disabled or when no valid known timestamp exists.
+    """
+    if (
+        history_size <= 0
+        or timestamps is None
+        or len(timestamps) != history_size
+        or now_ts is None
+        or not np.isfinite(half_life_years)
+        or half_life_years <= 0.0
+        or not (0.0 <= floor <= 1.0)
+    ):
+        return None
+    now_sec = normalize_timestamp_sec(now_ts)
+    if now_sec <= 0.0:
+        return None
+    raw = np.asarray(timestamps, dtype=np.float64)
+    finite_pos = np.isfinite(raw) & (raw > 0.0) & (raw < 1e15)
+    t = np.zeros(history_size, dtype=np.float64)
+    if np.any(finite_pos):
+        vals = raw[finite_pos]
+        t[finite_pos] = np.where(vals >= 1e11, vals / 1000.0, vals)
+    known = (t > 0.0) & (t <= now_sec)
+    if not known.any():
+        return None
+    ages = (float(t[known].max()) - t[known]) / (365.25 * 86400.0)
+    out = np.ones(history_size, dtype=np.float32)
+    out[known] = (floor + (1.0 - floor) * np.exp2(-ages / half_life_years)).astype(np.float32)
+    return out
+
+
 def build_user_vector(
     n_items: int,
     history: List[Tuple[int, int, float]],
     mode: str = "weighted",
+    recency: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Convert user history [(item_idx, status, rating), ...] into sparse (indices, weights)."""
     idxs: List[int] = []
     vals: List[float] = []
-    for idx, status, rating in history:
+    for pos, (idx, status, rating) in enumerate(history):
         if idx < 0 or idx >= n_items:
             continue
         if status == STATUS_DROPPED:
@@ -47,7 +105,7 @@ def build_user_vector(
         else:
             continue
         idxs.append(int(idx))
-        vals.append(float(w))
+        vals.append(float(w) if recency is None else float(w * recency[pos]))
     if not idxs:
         return np.empty(0, dtype=np.int32), np.empty(0, dtype=np.float32)
     return np.array(idxs, dtype=np.int32), np.array(vals, dtype=np.float32)

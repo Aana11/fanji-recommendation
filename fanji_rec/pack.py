@@ -34,6 +34,7 @@ from .pipeline import ModelPackManifest, file_sha256
 from .scoring import (
     build_negative_indices,
     build_user_vector,
+    relative_recency,
     round_robin_union,
     top_k_indices,
     top_tail_norm,
@@ -51,6 +52,8 @@ FROZEN_SERVING_DEFAULTS = {
         "new_item_bridge": 0.18,
     },
     "edlae_neg_penalty": 0.20,
+    "inference_recency_half_life_years": 1.0,
+    "inference_recency_floor": 0.50,
     "adaptive_content_weights": {
         "cold_le_14": 0.22,
         "medium_le_49": 0.14,
@@ -351,7 +354,10 @@ class Core30ServingEngine:
         self.catalog = catalog
         self.n_items = catalog.n_items
         self.core23 = core23_engine if core23_engine is not None else Core23Engine(catalog)
-        self.cfg = self.manifest.get("hyperparams", {}).get("serving_defaults", FROZEN_SERVING_DEFAULTS)
+        self.cfg = {
+            **FROZEN_SERVING_DEFAULTS,
+            **self.manifest.get("hyperparams", {}).get("serving_defaults", {}),
+        }
         is_v2 = self.pack_format == PACK_FORMAT_V2
 
         # ---- 1. Load EDLAE Compact ----
@@ -515,9 +521,17 @@ class Core30ServingEngine:
         ]
         return round(sum(a.nbytes for a in arrs) / (1024 * 1024), 2)
 
-    def score_edlae_one(self, history: List[Tuple[int, int, float]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def score_edlae_one(
+        self,
+        history: List[Tuple[int, int, float]],
+        positive_vector: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         neg_pen = float(self.cfg.get("edlae_neg_penalty", 0.20))
-        idxs, w = build_user_vector(self.n_items, history, mode="weighted")
+        idxs, w = (
+            positive_vector
+            if positive_vector is not None
+            else build_user_vector(self.n_items, history, mode="weighted")
+        )
         neg_idx = build_negative_indices(history, self.n_items) if neg_pen > 0 else np.empty(0, dtype=np.int32)
 
         a_pos = self.ed_g2a[idxs] if len(idxs) > 0 else np.empty(0, dtype=np.int32)
@@ -535,20 +549,21 @@ class Core30ServingEngine:
         if np.any(z != 0):
             warm_sc[self.ed_active] = z @ self.ed_lr_V
         if len(idxs) > 0:
-            indptr = self.ed_res.indptr
-            indices = self.ed_res.indices
-            data = self.ed_res.data
-            for g_i, w_i in zip(idxs, w):
-                s = indptr[g_i]
-                e = indptr[g_i + 1]
-                if e > s:
-                    warm_sc[indices[s:e]] += w_i * data[s:e]
+            warm_sc += (w @ self.ed_res[idxs]).astype(np.float32)
 
         bridge_sc = (self.ed_V_bridge @ z).astype(np.float32)
         return warm_sc, bridge_sc, z
 
-    def score_multvae_one(self, history: List[Tuple[int, int, float]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        idxs, w = build_user_vector(self.n_items, history, mode="weighted")
+    def score_multvae_one(
+        self,
+        history: List[Tuple[int, int, float]],
+        positive_vector: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        idxs, w = (
+            positive_vector
+            if positive_vector is not None
+            else build_user_vector(self.n_items, history, mode="weighted")
+        )
         h = self.mv_enc_pos_b.copy()
         if len(idxs) > 0:
             a_pos = self.mv_g2a[idxs]
@@ -580,8 +595,16 @@ class Core30ServingEngine:
         bridge_sc = ((self.mv_cold_dec @ z_n) / self.mv_tau).astype(np.float32)
         return warm_sc, bridge_sc, mu
 
-    def score_als_one(self, history: List[Tuple[int, int, float]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        idxs, vals = build_user_vector(self.n_items, history, mode="weighted")
+    def score_als_one(
+        self,
+        history: List[Tuple[int, int, float]],
+        positive_vector: Optional[Tuple[np.ndarray, np.ndarray]] = None,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        idxs, vals = (
+            positive_vector
+            if positive_vector is not None
+            else build_user_vector(self.n_items, history, mode="weighted")
+        )
         if len(idxs) == 0:
             z = np.zeros(self.als_factors, dtype=np.float32)
             zeros = np.zeros(self.n_items, dtype=np.float32)
@@ -629,9 +652,14 @@ class Core30ServingEngine:
         new_mask: np.ndarray,
         niche_mask: np.ndarray,
         slot_tags: Dict[int, str],
+        positive_vector: Optional[Tuple[np.ndarray, np.ndarray]] = None,
     ) -> Dict[int, dict]:
         """Generate faithful, evidence-backed explanations for each recommended anime."""
-        pos_idxs, pos_ws = build_user_vector(self.n_items, history, mode="weighted")
+        pos_idxs, pos_ws = (
+            positive_vector
+            if positive_vector is not None
+            else build_user_vector(self.n_items, history, mode="weighted")
+        )
         # Map top positive history items for anchor attribution
         hist_rating: Dict[int, float] = {int(i): float(r) for i, _, r in history}
         if len(pos_idxs) > 0:
@@ -791,11 +819,26 @@ class Core30ServingEngine:
         else:
             sc_c = self.core23.score_all(prof, seed=42)
 
+        # Single-pass soft relative recency decay on positive CF signals (zero extra CF pass;
+        # undated/invalid/future entries stay at 1.0; dormant users are not penalized).
+        recency = relative_recency(
+            len(history),
+            timestamps,
+            now_ts,
+            float(self.cfg.get("inference_recency_half_life_years", 0.0)),
+            float(self.cfg.get("inference_recency_floor", 0.50)),
+        )
+        positive_vector = (
+            build_user_vector(self.n_items, history, mode="weighted", recency=recency)
+            if recency is not None
+            else None
+        )
+
         # Compute base channels as needed (for explanations or hybrid/pareto we compute all 3 CF channels)
         need_all_cf = algo in ("pareto", "hybrid") or include_explanations
-        sc_ew, sc_eb = (self.score_edlae_one(history)[:2] if (need_all_cf or algo == "edlae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
-        sc_mw, sc_mb = (self.score_multvae_one(history)[:2] if (need_all_cf or algo == "multvae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
-        sc_aw, sc_ab = (self.score_als_one(history)[:2] if (need_all_cf or algo == "als") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
+        sc_ew, sc_eb = (self.score_edlae_one(history, positive_vector=positive_vector)[:2] if (need_all_cf or algo == "edlae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
+        sc_mw, sc_mb = (self.score_multvae_one(history, positive_vector=positive_vector)[:2] if (need_all_cf or algo == "multvae") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
+        sc_aw, sc_ab = (self.score_als_one(history, positive_vector=positive_vector)[:2] if (need_all_cf or algo == "als") else (np.zeros(self.n_items, dtype=np.float32), np.zeros(self.n_items, dtype=np.float32)))
 
         e_w = top_tail_norm(sc_ew, warm_v) if (need_all_cf or algo == "edlae") else np.zeros(self.n_items, dtype=np.float32)
         m_w = top_tail_norm(sc_mw, warm_v) if (need_all_cf or algo == "multvae") else np.zeros(self.n_items, dtype=np.float32)
@@ -926,7 +969,8 @@ class Core30ServingEngine:
 
         explanations = (
             self._explain_recommendations(
-                recs, history, prof, e_w, m_w, a_w, c_a, cold_sc, new_mask, niche_m, slot_tags
+                recs, history, prof, e_w, m_w, a_w, c_a, cold_sc, new_mask, niche_m, slot_tags,
+                positive_vector=positive_vector,
             )
             if include_explanations
             else {}

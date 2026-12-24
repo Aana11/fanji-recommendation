@@ -13,6 +13,8 @@ Architecture & Privacy Guarantees:
 from __future__ import annotations
 
 import argparse
+import ctypes
+import gc
 import gzip
 import hashlib
 import hmac
@@ -41,6 +43,7 @@ import numpy as np
 from ..catalog import Catalog, SubjectMeta
 from ..constants import DEFAULT_USER_AGENT, STATUS_LABELS
 from ..pack import Core30ServingEngine, SUPPORTED_ALGORITHMS
+from ..scoring import normalize_timestamp_sec
 from ..user_similarity import (
     MAX_RAW_INPUT_ROWS,
     MAX_SIMILARITY_HISTORY,
@@ -224,6 +227,16 @@ SAMPLE_PERSONAS = [
 ]
 
 
+def _release_unused_heap() -> None:
+    """Release freed Python/NumPy heap arenas back to the OS on glibc Linux after hot reloads."""
+    gc.collect()
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        libc.malloc_trim(0)
+    except Exception:
+        pass
+
+
 def _get_process_rss_mb() -> float:
     try:
         with open("/proc/self/status", "r", encoding="utf-8") as f:
@@ -372,6 +385,18 @@ class EngineRuntime:
                     and pack_real == self._loaded_pack_real
                 ):
                     return {"reloaded": False, "catalogVectorVersion": cat_ver, "modelVersion": self._engine.manifest.get("model_version")}
+                if (
+                    not force
+                    and self._engine is not None
+                    and manifest_raw.get("complete") is False
+                    and pack_real == self._loaded_pack_real
+                ):
+                    return {
+                        "reloaded": False,
+                        "skippedIncomplete": True,
+                        "catalogVectorVersion": cat_ver,
+                        "modelVersion": self._engine.manifest.get("model_version"),
+                    }
 
             # Build replacement OUTSIDE the serving lock so live traffic never blocks!
             if self._engine is not None and cat_ver == self._loaded_catalog_ver:
@@ -402,22 +427,35 @@ class EngineRuntime:
             # Automatically rebuild any persistent profiles whose collaborative model version drifted
             rebuild_info = self.user_index.rebuild_stale(new_user_sim, include_catalog_drift=False)
 
+            loaded_ver = new_catalog.vector_version
+            loaded_model = new_engine.manifest.get("model_version")
+            loaded_time = new_engine.load_time_sec
+            loaded_ram = new_engine.memory_footprint_mb()
+            loaded_bridged = new_engine.compatibility_report["zero_shot_bridged_items"]
+            loaded_cal = new_user_sim.calibration_source
             with self._lock:
+                old_engine = self._engine
+                old_user_sim = self._user_sim
                 self._engine = new_engine
                 self._user_sim = new_user_sim
-                self._loaded_catalog_ver = new_catalog.vector_version
+                self._loaded_catalog_ver = loaded_ver
                 self._loaded_pack_real = pack_real
                 self._last_reload_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 self._last_reload_error = ""
                 self._reload_count += 1
+            # Release superseded snapshot memory outside the serving lock and trim glibc arenas.
+            had_old = old_engine is not None
+            del old_engine, old_user_sim, new_catalog, new_c23
+            if had_old:
+                _release_unused_heap()
             print(
-                f"[fanji-rec-core] Loaded model={new_engine.manifest.get('model_version')} "
-                f"catalog_v={new_catalog.vector_version} load={new_engine.load_time_sec:.2f}s "
-                f"ram={new_engine.memory_footprint_mb()}MB bridged_new={new_engine.compatibility_report['zero_shot_bridged_items']} "
-                f"user_sim_cal={new_user_sim.calibration_source} index_rebuilt={rebuild_info['rebuiltCount']}",
+                f"[fanji-rec-core] Loaded model={loaded_model} "
+                f"catalog_v={loaded_ver} load={loaded_time:.2f}s "
+                f"ram={loaded_ram}MB bridged_new={loaded_bridged} "
+                f"user_sim_cal={loaded_cal} index_rebuilt={rebuild_info['rebuiltCount']}",
                 flush=True,
             )
-            return {"reloaded": True, "catalogVectorVersion": new_catalog.vector_version, "modelVersion": new_engine.manifest.get("model_version")}
+            return {"reloaded": True, "catalogVectorVersion": loaded_ver, "modelVersion": loaded_model}
         except Exception as exc:
             with self._lock:
                 self._last_reload_error = f"{type(exc).__name__}: {exc}"
@@ -633,22 +671,35 @@ def _build_history_from_collections(
     collections: List[dict],
     catalog: Catalog,
 ) -> Tuple[List[Tuple[int, int, float]], List[float], dict]:
+    # Sort non-private entries newest-first (when timestamps exist) before applying the 600-item modeling cap;
+    # callers still exclude every valid received entry outside the cap.
+    candidates: List[Tuple[float, int, dict]] = []
+    has_any_ts = False
+    for pos, item in enumerate(collections):
+        if not isinstance(item, dict) or item.get("private") is True or item.get("isPrivate") is True:
+            continue
+        ts = normalize_timestamp_sec(item.get("updatedAt") or item.get("updated_at") or 0.0)
+        if ts > 0.0:
+            has_any_ts = True
+        candidates.append((ts, pos, item))
+    if len(candidates) > MAX_PROFILE_COLLECTIONS:
+        if has_any_ts:
+            candidates.sort(key=lambda row: (-row[0], row[1]))
+        candidates = candidates[:MAX_PROFILE_COLLECTIONS]
+
     history: List[Tuple[int, int, float]] = []
     timestamps: List[float] = []
     seen: set = set()
     status_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
     dropped_unmapped = 0
-    for item in collections[:MAX_PROFILE_COLLECTIONS]:
-        if not isinstance(item, dict) or item.get("private") is True or item.get("isPrivate") is True:
-            continue
+    for ts, _, item in candidates:
         try:
             sid = int(item.get("subjectId") or item.get("subject_id") or 0)
             st = int(item.get("status") or item.get("type") or 2)
             rt = float(item.get("rating") or item.get("rate") or 0.0)
-            ts = float(item.get("updatedAt") or item.get("updated_at") or 0.0)
         except (TypeError, ValueError, OverflowError):
             continue
-        if st < 1 or st > 5 or not math.isfinite(rt) or not math.isfinite(ts):
+        if st < 1 or st > 5 or not math.isfinite(rt):
             continue
         idx = catalog.id_to_idx.get(sid, -1)
         if idx < 0 or catalog.subjects[idx].nsfw:

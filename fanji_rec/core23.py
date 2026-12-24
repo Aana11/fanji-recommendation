@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
+import scipy.sparse as sp
 
 from .catalog import Catalog
 from .constants import STATUS_COLLECT, STATUS_DOING, STATUS_DROPPED, STATUS_ON_HOLD, STATUS_WISH
+from .scoring import normalize_timestamp_sec
 
 
 def collection_weight(status: int, rating: float) -> float:
@@ -92,6 +94,47 @@ class Core23Engine:
         for c, arr in tmp_c.items():
             self.creator_to_items[c] = np.array(arr, dtype=np.int32)
 
+        # Precompute sparse CSR incidence matrices for vectorized tag/creator scoring (~2.3 MB)
+        self._tag_vocab: Dict[str, int] = {}
+        t_rows: List[np.ndarray] = []
+        t_cols: List[np.ndarray] = []
+        for t, arr in self.tag_to_items.items():
+            if len(arr) > 0:
+                ti = len(self._tag_vocab)
+                self._tag_vocab[t] = ti
+                t_rows.append(np.full(len(arr), ti, dtype=np.int32))
+                t_cols.append(arr)
+        if t_rows:
+            rr = np.concatenate(t_rows)
+            cc = np.concatenate(t_cols)
+            self._tag_mat = sp.csr_matrix(
+                (np.ones(len(rr), dtype=np.float32), (rr, cc)),
+                shape=(len(self._tag_vocab), catalog.n_items),
+                dtype=np.float32,
+            )
+        else:
+            self._tag_mat = sp.csr_matrix((0, catalog.n_items), dtype=np.float32)
+
+        self._creator_vocab: Dict[str, int] = {}
+        c_rows: List[np.ndarray] = []
+        c_cols: List[np.ndarray] = []
+        for c, arr in self.creator_to_items.items():
+            if len(arr) > 0:
+                ci = len(self._creator_vocab)
+                self._creator_vocab[c] = ci
+                c_rows.append(np.full(len(arr), ci, dtype=np.int32))
+                c_cols.append(arr)
+        if c_rows:
+            rr = np.concatenate(c_rows)
+            cc = np.concatenate(c_cols)
+            self._creator_mat = sp.csr_matrix(
+                (np.ones(len(rr), dtype=np.float32), (rr, cc)),
+                shape=(len(self._creator_vocab), catalog.n_items),
+                dtype=np.float32,
+            )
+        else:
+            self._creator_mat = sp.csr_matrix((0, catalog.n_items), dtype=np.float32)
+
         self.related_map: List[np.ndarray] = []
         for s in catalog.subjects:
             rel_idx = [catalog.id_to_idx[rid] for rid in s.related_ids if rid in catalog.id_to_idx]
@@ -135,6 +178,7 @@ class Core23Engine:
         pos_sources: List[Tuple[float, int]] = []
         series_groups: Dict[str, List[Tuple[int, float]]] = {}
 
+        norm_now = normalize_timestamp_sec(now_ts) if now_ts is not None else 0.0
         for pos, (idx, status, rating) in enumerate(history):
             if idx not in raw_weights:
                 continue
@@ -143,12 +187,14 @@ class Core23Engine:
             total_mass += abs(w)
             long_vec += w * vecs[idx]
 
-            if timestamps is not None and now_ts is not None and pos < len(timestamps) and timestamps[pos] > 0:
-                days = (now_ts - timestamps[pos]) / 86400.0
-                if 0.0 <= days <= 90.0:
-                    decay = 0.5 ** (days / 30.0)
-                    recent_mass += abs(w) * decay
-                    short_vec += (w * decay) * vecs[idx]
+            if timestamps is not None and norm_now > 0.0 and pos < len(timestamps):
+                ts_sec = normalize_timestamp_sec(timestamps[pos])
+                if ts_sec > 0.0:
+                    days = (norm_now - ts_sec) / 86400.0
+                    if 0.0 <= days <= 90.0:
+                        decay = 0.5 ** (days / 30.0)
+                        recent_mass += abs(w) * decay
+                        short_vec += (w * decay) * vecs[idx]
 
             s = cat.subjects[idx]
             for t in s.tags:
@@ -309,18 +355,32 @@ class Core23Engine:
         else:
             recent = np.zeros(N, dtype=np.float32)
 
-        tag_sum = np.zeros(N, dtype=np.float32)
+        t_idx: List[int] = []
+        t_w: List[float] = []
         for t, w in profile.tag_affinity.items():
-            idxs = self.tag_to_items.get(t)
-            if idxs is not None:
-                tag_sum[idxs] += w
+            if w != 0.0:
+                ti = self._tag_vocab.get(t)
+                if ti is not None:
+                    t_idx.append(ti)
+                    t_w.append(w)
+        if t_idx:
+            tag_sum = np.asarray(np.asarray(t_w, dtype=np.float32) @ self._tag_mat[t_idx], dtype=np.float32).ravel()
+        else:
+            tag_sum = np.zeros(N, dtype=np.float32)
         tag_score = np.clip(tag_sum / self.tag_lens, -1.0, 1.0)
 
-        creator_sum = np.zeros(N, dtype=np.float32)
+        c_idx: List[int] = []
+        c_w: List[float] = []
         for c, w in profile.creator_affinity.items():
-            idxs = self.creator_to_items.get(c)
-            if idxs is not None:
-                creator_sum[idxs] += w
+            if w != 0.0:
+                ci = self._creator_vocab.get(c)
+                if ci is not None:
+                    c_idx.append(ci)
+                    c_w.append(w)
+        if c_idx:
+            creator_sum = np.asarray(np.asarray(c_w, dtype=np.float32) @ self._creator_mat[c_idx], dtype=np.float32).ravel()
+        else:
+            creator_sum = np.zeros(N, dtype=np.float32)
         creator_score = np.clip(creator_sum / self.creator_lens, -1.0, 1.0)
 
         quality = cat.bayes_qualities

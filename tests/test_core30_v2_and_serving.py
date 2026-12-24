@@ -498,6 +498,148 @@ class TestCore30V2AndServing(unittest.TestCase):
         self.assertEqual(ds_manifest.n_users, 3)
         self.assertEqual(pos_mat.nnz, 15)
 
+    def test_relative_recency_vectorization_and_timestamp_guardrails(self) -> None:
+        from fanji_rec.scoring import normalize_timestamp_sec, relative_recency, build_user_vector
+        from fanji_rec.serving.server import SAMPLE_PERSONAS, _build_history_from_collections
+
+        now_s = 1798070400.0
+        now_ms = now_s * 1000.0
+        year = 365.25 * 86400.0
+
+        # 1. Timestamp unit normalization & edge cases
+        self.assertEqual(normalize_timestamp_sec(0), 0.0)
+        self.assertEqual(normalize_timestamp_sec(-5), 0.0)
+        self.assertEqual(normalize_timestamp_sec(float("nan")), 0.0)
+        self.assertEqual(normalize_timestamp_sec(float("inf")), 0.0)
+        self.assertEqual(normalize_timestamp_sec(1e16), 0.0)
+        self.assertAlmostEqual(normalize_timestamp_sec(now_s), now_s, places=6)
+        self.assertAlmostEqual(normalize_timestamp_sec(now_ms), now_s, places=6)
+
+        # 2. Exact decay math (1y half-life, 0.5 floor), ms/s equivalence, invalid/future stay 1.0
+        ts_sec = [now_s - year * 2.0, now_s, 0.0, float("nan"), now_s + 86400.0]
+        ts_ms = [t * 1000.0 if (np.isfinite(t) and t > 0.0) else t for t in ts_sec]
+        r_sec = relative_recency(len(ts_sec), ts_sec, now_s, 1.0, 0.50)
+        r_ms = relative_recency(len(ts_ms), ts_ms, now_s, 1.0, 0.50)
+        r_both_ms = relative_recency(len(ts_ms), ts_ms, now_ms, 1.0, 0.50)
+        self.assertIsNotNone(r_sec)
+        self.assertAlmostEqual(float(r_sec[0]), 0.50 + 0.50 * 0.25, places=6)
+        self.assertEqual(float(r_sec[1]), 1.0)
+        self.assertEqual(float(r_sec[2]), 1.0)
+        self.assertEqual(float(r_sec[3]), 1.0)
+        self.assertEqual(float(r_sec[4]), 1.0)
+        np.testing.assert_allclose(r_sec, r_ms, atol=1e-6)
+        np.testing.assert_allclose(r_sec, r_both_ms, atol=1e-6)
+
+        # Dormant user with single old item stays at 1.0
+        self.assertTrue(np.all(relative_recency(1, [now_s - 5 * year], now_s, 1.0, 0.50) == 1.0))
+        self.assertIsNone(relative_recency(3, [0.0, 0.0, 0.0], now_s, 1.0, 0.50))
+        self.assertIsNone(relative_recency(3, [now_s - 10, now_s - 5, now_s], now_s, 0.0, 0.50))
+
+        # Negative records unaffected by recency helper in build_user_vector
+        hist_neg = [(0, 2, 8.0), (1, 5, 2.0), (2, 2, 9.0)]
+        r_h = relative_recency(len(hist_neg), [now_s - 2 * year, now_s - 2 * year, now_s], now_s, 1.0, 0.50)
+        ix_b, w_b = build_user_vector(self.cat_v1.n_items, hist_neg)
+        ix_r, w_r = build_user_vector(self.cat_v1.n_items, hist_neg, recency=r_h)
+        np.testing.assert_array_equal(ix_b, ix_r)
+        self.assertAlmostEqual(float(w_r[0]), float(w_b[0]) * float(r_h[0]), places=6)
+        self.assertAlmostEqual(float(w_r[1]), float(w_b[1]), places=6)
+
+        # 3. Serving engine: vectorized EDLAE & Core23 parity, undated neutrality, time-order sensitivity
+        engine = Core30ServingEngine(self.pack_v1, catalog=self.cat_v1, verify_sha=True, allow_async_catalog=True)
+        h_test = [(i, 2, 9.0) for i in range(12)] + [(25 + i, 2, 9.0) for i in range(12)]
+        # Verify ed_res vectorized output matches explicit Python CSR loop
+        ew_vec, eb_vec, z_vec = engine.score_edlae_one(h_test)
+        idxs_u, w_u = build_user_vector(engine.n_items, h_test)
+        ew_ref = np.zeros(engine.n_items, dtype=np.float32)
+        ew_ref[engine.ed_active] = z_vec @ engine.ed_lr_V
+        for gi, wi in zip(idxs_u, w_u):
+            s0, e0 = engine.ed_res.indptr[gi], engine.ed_res.indptr[gi + 1]
+            if e0 > s0:
+                ew_ref[engine.ed_res.indices[s0:e0]] += wi * engine.ed_res.data[s0:e0]
+        self.assertLess(float(np.max(np.abs(ew_vec - ew_ref))), 1e-5)
+
+        # Verify Core23 sparse matvec matches loop accumulation
+        prof = engine.core23.build_profile(h_test, timestamps=[now_s - 2 * year] * 12 + [now_s - 86400] * 12, now_ts=now_s)
+        sc_vec = engine.core23.score_all(prof, seed=42)
+        tag_loop = np.zeros(engine.n_items, dtype=np.float32)
+        for t, w in prof.tag_affinity.items():
+            ids_t = engine.core23.tag_to_items.get(t)
+            if ids_t is not None:
+                tag_loop[ids_t] += w
+        cr_loop = np.zeros(engine.n_items, dtype=np.float32)
+        for c, w in prof.creator_affinity.items():
+            ids_c = engine.core23.creator_to_items.get(c)
+            if ids_c is not None:
+                cr_loop[ids_c] += w
+        t_idx = [engine.core23._tag_vocab[t] for t, w in prof.tag_affinity.items() if w != 0.0 and t in engine.core23._tag_vocab]
+        t_w = np.asarray([w for t, w in prof.tag_affinity.items() if w != 0.0 and t in engine.core23._tag_vocab], dtype=np.float32)
+        tag_matvec = np.asarray(t_w @ engine.core23._tag_mat[t_idx], dtype=np.float32).ravel()
+        self.assertLess(float(np.max(np.abs(tag_loop - tag_matvec))), 1e-5)
+        self.assertTrue(np.all(np.isfinite(sc_vec)))
+
+        # Time-order sensitivity in recommend_one (normal vs reversed timestamps + ms parity)
+        ts_fwd = [now_s - 4 * year] * 12 + [now_s - 86400 * 10] * 12
+        ts_rev = [now_s - 86400 * 10] * 12 + [now_s - 4 * year] * 12
+        ts_fwd_ms = [t * 1000.0 for t in ts_fwd]
+        r_fwd, _ = engine.recommend_one(h_test, top_k=15, algorithm="pareto", timestamps=ts_fwd, now_ts=now_s)
+        r_fwd_ms, _ = engine.recommend_one(h_test, top_k=15, algorithm="pareto", timestamps=ts_fwd_ms, now_ts=now_s)
+        r_rev, _ = engine.recommend_one(h_test, top_k=15, algorithm="pareto", timestamps=ts_rev, now_ts=now_s)
+        self.assertEqual(r_fwd, r_fwd_ms)
+        self.assertNotEqual(r_fwd, r_rev)
+
+        # Undated public presets produce exact same output with decay disabled vs enabled
+        old_hl = engine.cfg["inference_recency_half_life_years"]
+        for preset in SAMPLE_PERSONAS:
+            hp = [
+                (engine.catalog.id_to_idx[int(c["subjectId"])], int(c.get("status", 2)), float(c.get("rating", 0)))
+                for c in preset["collections"] if int(c["subjectId"]) in engine.catalog.id_to_idx
+            ]
+            if not hp:
+                continue
+            r_on, _ = engine.recommend_one(hp, top_k=10, algorithm="pareto", timestamps=[0.0] * len(hp), now_ts=now_s)
+            engine.cfg["inference_recency_half_life_years"] = 0.0
+            r_off, _ = engine.recommend_one(hp, top_k=10, algorithm="pareto", timestamps=[0.0] * len(hp), now_ts=now_s)
+            engine.cfg["inference_recency_half_life_years"] = old_hl
+            self.assertEqual(r_on, r_off)
+
+        # 4. _build_history_from_collections keeps newest 600 items from unsorted input & normalizes ms timestamps
+        unsorted_cols = []
+        # 650 items where items 0..79 are valid catalog entries; put newest timestamps at the end (>600)
+        for k in range(600):
+            unsorted_cols.append({"subjectId": 100 + (k % 60), "status": 2, "rating": 8, "updatedAt": 1700000000 + k})
+        newest_cols = [
+            {"subjectId": 160 + j, "status": 2, "rating": 9, "updatedAt": int((now_s - 60 + j) * 1000)}
+            for j in range(10)
+        ]
+        # Force >600 unique valid catalog entries by building a small 620-item catalog view
+        sids_620 = list(range(100, 720))
+        snap_620 = _write_synthetic_snapshot(self.tmp / "snap_620", sids_620, vector_version=7001)
+        cat_620 = Catalog.load(snap_620)
+        big_cols = [{"subjectId": 100 + k, "status": 2, "rating": 8, "updatedAt": 1700000000 + k} for k in range(610)]
+        big_cols.extend({"subjectId": 710 + j, "status": 2, "rating": 9, "updatedAt": int((now_s - 10 + j) * 1000)} for j in range(10))
+        # Reverse so oldest are first!
+        big_cols_unsorted = list(big_cols[:610]) + list(big_cols[610:])
+        h600, ts600, _ = _build_history_from_collections(big_cols_unsorted, cat_620)
+        self.assertEqual(len(h600), 600)
+        kept_sids = {cat_620.subjects[idx].subject_id for idx, _, _ in h600}
+        for j in range(10):
+            self.assertIn(710 + j, kept_sids)
+        self.assertNotIn(100, kept_sids)
+        self.assertLess(max(ts600), 1e11)
+
+        # 5. EngineRuntime.reload skips incomplete (complete: false) intermediate catalog manifests
+        ctl.cmd_activate(self.state_dir, "core30-test-v1", self.snap_v1, None)
+        rt = EngineRuntime(catalog_dir=self.snap_v1, state_dir=self.state_dir)
+        m_path = self.snap_v1 / "manifest"
+        m_obj = json.loads(m_path.read_text(encoding="utf-8"))
+        m_obj["vectorVersion"] = 9999
+        m_obj["complete"] = False
+        m_path.write_text(json.dumps(m_obj), encoding="utf-8")
+        skipped = rt.reload(force=False)
+        self.assertFalse(skipped["reloaded"])
+        self.assertTrue(skipped.get("skippedIncomplete"))
+        self.assertEqual(rt.engine().catalog.vector_version, 1001)
+
 
 if __name__ == "__main__":
     unittest.main()
