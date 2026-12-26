@@ -6,7 +6,7 @@ Architecture & Privacy Guarantees:
     catalog updates asynchronously OR the active Core30ModelPack symlink flips!
   - Atomic rollback support via `previous` symlink and `fanji_rec.serving.ctl`.
   - Strict privacy: NEVER logs or persists Bangumi usernames, IP addresses, or user
-    collection histories. Only explicit anonymous evaluations are stored in SQLite.
+    collection histories. Card outcomes are anonymous and cannot be joined by user.
   - Strict resource controls: bounded concurrency slots (503 on saturation), per-IP
     sliding-window rate limits (hashed key in RAM), 64 KiB request body cap, CORS allowlist.
 """
@@ -658,7 +658,11 @@ class EngineRuntime:
             "privacyPolicy": {
                 "storesUserCollections": False,
                 "logsUsernamesOrIps": False,
-                "storesOnlyAnonymousLabVotes": True,
+                "storesOnlyAnonymousLabVotes": False,
+                "anonymousCardVisibility": True,
+                "anonymousActionsDefault": "on_for_local_non_guest_profiles",
+                "anonymousCardActions": ["detail", "wish", "doing", "collect", "dropped", "clear"],
+                "cardTokenDays": 7,
                 "nsfwExcluded": True,
             },
         }
@@ -1184,12 +1188,27 @@ def make_http_handler(runtime: EngineRuntime):
                         "stats": runtime.feedback.stats(),
                     })
                     return
+                if kind == "card_action":
+                    if (set(body) != {"kind", "feedbackToken", "action"}
+                            or not runtime.feedback.action(body.get("feedbackToken"), body.get("action"))):
+                        self._send_json(400, {"error": "INVALID_CARD_ACTION"})
+                        return
+                    self._send_json(200, {"accepted": True})
+                    return
                 if kind == "card_visible":
                     tokens = body.get("feedbackTokens")
                     if not isinstance(tokens, list) or not 1 <= len(tokens) <= 20:
                         self._send_json(400, {"error": "INVALID_FEEDBACK_TOKENS"})
                         return
-                    self._send_json(200, {"accepted": runtime.feedback.visible(tokens)})
+                    positions = body.get("positions")
+                    eligible = body.get("eligible", False)
+                    if (type(eligible) is not bool or set(body) - {"kind", "feedbackTokens", "positions", "eligible"}
+                            or (positions is not None and (not isinstance(positions, list)
+                                or len(positions) != len(tokens)
+                                or any(type(p) is not int or not 1 <= p <= 20 for p in positions)))):
+                        self._send_json(400, {"error": "INVALID_VISIBILITY"})
+                        return
+                    self._send_json(200, {"accepted": runtime.feedback.visible(tokens, positions, eligible)})
                     return
                 if kind == "card_vote":
                     vote = body.get("vote")

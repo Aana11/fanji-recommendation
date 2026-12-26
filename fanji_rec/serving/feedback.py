@@ -14,6 +14,7 @@ from pathlib import Path
 from ..pack import SUPPORTED_ALGORITHMS
 from ..user_similarity import USER_SIM_MODES
 
+CARD_ACTIONS = ("detail", "wish", "doing", "collect", "dropped", "clear")
 CARD_VOTES = ("very_accurate", "interested", "neutral", "not_interested")
 SIMILARITY_VOTES = ("very_accurate", "accurate", "overestimated", "underestimated", "inaccurate")
 SOURCES = ("client", "web")
@@ -45,6 +46,11 @@ class FeedbackStore:
                     assessment_id TEXT PRIMARY KEY, model TEXT, subject_id INTEGER,
                     policy TEXT, position INTEGER, recall TEXT, kind TEXT, probability REAL,
                     fusion REAL, content REAL, long_tail INTEGER, recent INTEGER, shown_day INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS discovery_outcomes (
+                    assessment_id TEXT PRIMARY KEY,
+                    display_position INTEGER, eligible INTEGER NOT NULL DEFAULT 0,
+                    detail INTEGER NOT NULL DEFAULT 0, state TEXT
                 );
                 CREATE INDEX IF NOT EXISTS discovery_week ON discovery_visible_v1(shown_day);
                 CREATE TABLE IF NOT EXISTS blind_votes (
@@ -105,13 +111,35 @@ class FeedbackStore:
         db.execute("INSERT OR IGNORE INTO discovery_visible_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (assessment, model, subject, *context, now // 86400))
 
-    def visible(self, tokens):
+    def visible(self, tokens, positions=None, eligible=False):
         claims = [self.verify(t) for t in tokens]
         with closing(self._connect()) as db, db:
-            valid = [c for c in claims if c and len(c) == 7]
-            for claim in valid:
+            count = 0
+            for index, claim in enumerate(claims):
+                if not claim or len(claim) != 7:
+                    continue
                 self._visible(db, claim, int(time.time()))
-        return len(valid)
+                db.execute("""
+                    INSERT INTO discovery_outcomes(assessment_id, display_position, eligible)
+                    VALUES (?, ?, ?) ON CONFLICT(assessment_id) DO UPDATE SET
+                    eligible=max(eligible, excluded.eligible),
+                    display_position=coalesce(display_position, excluded.display_position)
+                """, (claim[0], positions[index] if positions else None, int(eligible)))
+                count += 1
+        return count
+
+    def action(self, token, action):
+        claim = self.verify(token)
+        if not claim or len(claim) != 7 or claim[4] != "client" or action not in CARD_ACTIONS:
+            return False
+        with closing(self._connect()) as db, db:
+            if action == "detail":
+                row = db.execute("UPDATE discovery_outcomes SET detail=1 WHERE assessment_id=? AND eligible=1",
+                                 (claim[0],))
+            else:
+                row = db.execute("UPDATE discovery_outcomes SET state=? WHERE assessment_id=? AND eligible=1",
+                                 (None if action == "clear" else action, claim[0]))
+            return row.rowcount == 1
 
     def record_card_vote(self, claim: tuple, vote: str) -> str:
         assessment, model, algo, subject, source, *_, generated = claim

@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh last closed UTC cohort and finalize its predecessor
+
+[Timer]
+OnCalendar=Mon *-*-* 00:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

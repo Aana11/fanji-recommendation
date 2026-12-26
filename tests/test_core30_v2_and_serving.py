@@ -342,9 +342,26 @@ class TestCore30V2AndServing(unittest.TestCase):
             self.assertTrue(next_page["items"])
             tokens = [item["feedbackToken"] for item in mixed["items"]]
             self.assertEqual(len(tokens), 20)
-            self.assertEqual(runtime.feedback.verify(tokens[7])[5][3], "outside")
+            arms = [runtime.feedback.verify(t)[5][3] for t in tokens]
+            self.assertEqual(arms[:3], ["match"] * 3)
+            self.assertEqual(arms.count("edge"), 1)
+            self.assertEqual(arms.count("outside"), 1)
             _, _, seen = req_json("POST", "/feedback", {"kind": "card_visible", "feedbackTokens": tokens})
             self.assertEqual(seen["accepted"], 20)
+            action = {"kind": "card_action", "feedbackToken": tokens[0], "action": "wish"}
+            with self.assertRaises(urllib.error.HTTPError) as disabled:
+                req_json("POST", "/feedback", action)
+            self.assertEqual(disabled.exception.code, 400)
+            disabled.exception.close()
+            req_json("POST", "/feedback", {"kind": "card_visible", "feedbackTokens": tokens[:1],
+                                          "eligible": True, "positions": [1]})
+            self.assertEqual(req_json("POST", "/feedback", action)[2], {"accepted": True})
+            for extra in ({"user": "unexpected"}, {"collections": []}, {"action": "unknown"},
+                          {"feedbackToken": tokens[0] + "x"}):
+                with self.assertRaises(urllib.error.HTTPError) as invalid:
+                    req_json("POST", "/feedback", {**action, **extra})
+                self.assertEqual(invalid.exception.code, 400)
+                invalid.exception.close()
             client_token = rec["items"][0]["feedbackToken"]
             web_token = cmp_res["results"]["pareto"]["items"][0]["feedbackToken"]
             self.assertNotEqual(client_token, web_token)

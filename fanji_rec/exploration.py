@@ -1,8 +1,9 @@
 """Versioned serving experiment. No profile, cursor or history stored server-side."""
 from datetime import date, datetime, timezone
+from math import comb
 from random import SystemRandom
 
-POLICY = "pareto-mix-v1"
+POLICY = "pareto-mix-v2"
 
 
 def mix(catalog, history, eligible, pareto, blended, content, slots, batch, now, select_pareto, rng=None):
@@ -35,27 +36,37 @@ def mix(catalog, history, eligible, pareto, blended, content, slots, batch, now,
         return [], {}
     result, contexts = [], {}
     today = datetime.fromtimestamp(now, timezone.utc).date()
-    for pos in range(1, 21):
-        if pos == 4 and edge:
+    # Uniform labelled slots without replacement, including short final windows.
+    arms = (["edge"] if edge else []) + (["outside"] if outside else [])
+    total = len(head) + len(arms)
+    available = range(4, total + 1)
+    assigned = dict(zip(rng.sample(available, len(arms)), arms)) if len(head) >= 3 else {}
+    for pos in range(1, total + 1):
+        if assigned.get(pos) == "edge":
             kind, origin, pool = "edge", "window", edge
-        elif pos == 8 and outside:
+        elif assigned.get(pos) == "outside":
             kind, origin, pool = "outside", "catalog", outside
         elif head:
             kind, origin, pool = "match", "deep_pareto" if batch else "pareto", head
-        elif edge:
-            kind, origin, pool = "edge", "window", edge
         else:
             break
         size = 1 if kind == "match" else len(pool)
         i = pool.pop(0 if size == 1 else rng.randrange(size))
+        probability = 1.0
         if kind != "match":
             slots[i] = kind
+            probability = 1 / (size * len(available))
+        elif pos > 3:
+            # Probability this ordered Pareto item occupies this exact position.
+            before = sum(slot < pos for slot in assigned)
+            probability = (comb(pos - 4, before) * comb(total - pos, len(arms) - before)
+                           / comb(len(available), len(arms)))
         try:
             age = (today - date.fromisoformat(catalog.dates[i])).days
             recent = int(0 <= age < 90)
         except (ValueError, TypeError):
             recent = -1
         result.append(i)
-        contexts[i] = [POLICY, pos, origin, kind, 1 / size, round(float(blended[i]), 4),
+        contexts[i] = [POLICY, pos, origin, kind, probability, round(float(blended[i]), 4),
                        round(float(content[i]), 4), int(catalog.rating_totals[i] < 2000), recent]
     return result, contexts

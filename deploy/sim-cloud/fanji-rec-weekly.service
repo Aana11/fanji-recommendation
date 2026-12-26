@@ -1,0 +1,17 @@
+[Unit]
+Description=Fanji anonymous recommendation weekly cohorts
+After=fanji-rec-core.service
+
+[Service]
+Type=oneshot
+User=fanji-rec
+Group=fanji-rec
+WorkingDirectory=/opt/fanji-rec-core/app
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart=/opt/fanji-rec-core/venv/bin/python -B -m fanji_rec.weekly /var/lib/fanji-rec-core/feedback.sqlite3 --publish /var/lib/fanji-rec-core/weekly
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/fanji-rec-core

@@ -8,7 +8,7 @@ To protect user privacy and keep the open-source repository 100% free of persona
 |---|---|---|---|
 | **Collector Zone** | Private server `/var/lib/fanji-rec-collector/` (`chmod 700`) | `collector_state.sqlite3` (scheduling cursors), `local_anon_salt.txt` (`chmod 600`) | **NEVER** committed, exported, or copied to inference nodes |
 | **Anonymous Training Zone** | Private shards synced to local RTX 5070 (`_work/`, gitignored) | `shards/*.jsonl.gz` & `*.parquet` strictly restricted to 5 columns: `(anon_user_hash, subject_id, status, rating, updated_at)` | Zero usernames, zero comments, zero NSFW; verified by `audit-boundary` before training |
-| **Public Open-Source & Serving Zone** | GitHub repo, GitHub Releases, CPU serving node | Source code, research reports, immutable `core30-fp16-v2` aggregate model weights, SHA-256 manifests, anonymous Web Lab aggregate vote counts | Apache 2.0; zero raw user interactions |
+| **Public Open-Source & Serving Zone** | GitHub repo, GitHub Releases, CPU serving node | Source code, research reports, immutable `core30-fp16-v2` aggregate model weights, SHA-256 manifests, anonymous evaluation aggregates | Apache 2.0; zero raw user interactions |
 
 ## 2. Mechanical Boundary Audit
 
@@ -29,7 +29,10 @@ Weekly incremental fetches use Bangumi v0 `updated_at DESC` early-stopping (`see
 
 - When a visitor enters a Bangumi username/UID in the Web Recommendation Lab, the overseas proxy fetches public anime collections in RAM (3-minute bounded LRU cache, max 64 profiles and 20,000 collection rows, zero disk writes).
 - Both Nginx and the Python serving daemon disable access logging on inference endpoints and strip `Cookie`, `Authorization`, `X-Forwarded-For`, and `X-Real-IP`.
-- Explicit anonymous assessments record the recommended work ID, the model version and algorithm that produced the card, the source (app or web), the selected rating, and timestamps. An independent random ID per rendered recommendation lets the same card show and replace its vote for seven days. The evaluation database stores no account, installation or browser ID, IP address, collection history, or click and exposure events.
+- Explicit anonymous assessments record the recommended work ID, the model version and algorithm that produced the card, the source (app or web), the selected rating, and timestamps. An independent random ID per rendered recommendation lets the same card show and replace its vote for seven days. The evaluation database stores no account, installation or browser ID, IP address, or collection history.
+- For app mixed recommendations, first visibility of at least half a card on the feedback screen is counted once per signed card. Evaluation stores UTC day, arm, policy, selection probability, scores, server and displayed ranks, tail/release flags and whether anonymous actions are enabled. No user-level grouping key is issued.
+- On supported app versions anonymous actions default on for local non-guest profiles, independently of collection personalization. Turn them off in recommendation filters to clear local attribution. Only recent visible cards are eligible (up to seven days, last 100 records). The app reports the signed card token and action, never the collection row, history, profile, comment, rating, progress, or client clock. The database retains a detail-open bit and the latest wish, watching, completed or dropped state. Undo, pause and privatization remove a previous public conversion. Private and sensitive states never enter research. Disabling stops new reports, without erasing prior anonymous counts. Web Lab does not emit these app actions.
+- The restricted weekly JSON contains aggregate counts and rates only. Explicit and implicit measures are separate. See [weekly protocol](DISCOVERY.md).
 - A private collection never becomes app inference or feedback input. The app compares cards against the full local collection. Web input obtained through Bangumi's public proxy excludes private records. Blind comparisons are kept in a separate table. Legacy Web card votes have different semantics and remain outside the new counts.
 
 ## 5. Third-Party Data & Model License Matrix
