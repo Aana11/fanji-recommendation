@@ -333,6 +333,18 @@ class TestCore30V2AndServing(unittest.TestCase):
                 ids = [card["subjectId"] for card in result["items"]]
                 self.assertEqual(len(ids), len(set(ids)))
                 self.assertFalse(collected.intersection(ids))
+            _, _, mixed = req_json("POST", "/recommend/v3/recommend",
+                                   {"collections": cols, "discoveryBatch": 0})
+            self.assertEqual(mixed["discoveryBatch"], 0)
+            _, _, next_page = req_json("POST", "/recommend/v3/recommend",
+                                       {"collections": cols, "discoveryBatch": 1})
+            self.assertEqual(next_page["discoveryBatch"], 1)
+            self.assertTrue(next_page["items"])
+            tokens = [item["feedbackToken"] for item in mixed["items"]]
+            self.assertEqual(len(tokens), 20)
+            self.assertEqual(runtime.feedback.verify(tokens[7])[5][3], "outside")
+            _, _, seen = req_json("POST", "/feedback", {"kind": "card_visible", "feedbackTokens": tokens})
+            self.assertEqual(seen["accepted"], 20)
             client_token = rec["items"][0]["feedbackToken"]
             web_token = cmp_res["results"]["pareto"]["items"][0]["feedbackToken"]
             self.assertNotEqual(client_token, web_token)

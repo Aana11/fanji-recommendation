@@ -41,6 +41,12 @@ class FeedbackStore:
                 );
                 CREATE INDEX IF NOT EXISTS card_feedback_v2_research
                     ON card_feedback_v2(updated_at, model_version, algorithm, source);
+                CREATE TABLE IF NOT EXISTS discovery_visible_v1 (
+                    assessment_id TEXT PRIMARY KEY, model TEXT, subject_id INTEGER,
+                    policy TEXT, position INTEGER, recall TEXT, kind TEXT, probability REAL,
+                    fusion REAL, content REAL, long_tail INTEGER, recent INTEGER, shown_day INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS discovery_week ON discovery_visible_v1(shown_day);
                 CREATE TABLE IF NOT EXISTS blind_votes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     model_version TEXT NOT NULL,
@@ -74,8 +80,10 @@ class FeedbackStore:
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(str(self.db_path), timeout=5.0)
 
-    def issue(self, model_version: str, algorithm: str, subject_id: int, source: str) -> str:
+    def issue(self, model_version: str, algorithm: str, subject_id: int, source: str, context=None) -> str:
         claim = [secrets.token_hex(16), model_version, algorithm, subject_id, source, int(time.time())]
+        if context is not None:
+            claim.insert(-1, context)
         encoded = base64.urlsafe_b64encode(json.dumps(claim, separators=(",", ":")).encode("utf-8")).rstrip(b"=")
         signature = hmac.digest(self._key, encoded, "sha256").hex()
         return f"{encoded.decode('ascii')}.{signature}"
@@ -91,10 +99,26 @@ class FeedbackStore:
             return None
         return tuple(claim)
 
+    @staticmethod
+    def _visible(db, claim, now):
+        assessment, model, _, subject, _, context, _ = claim
+        db.execute("INSERT OR IGNORE INTO discovery_visible_v1 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (assessment, model, subject, *context, now // 86400))
+
+    def visible(self, tokens):
+        claims = [self.verify(t) for t in tokens]
+        with closing(self._connect()) as db, db:
+            valid = [c for c in claims if c and len(c) == 7]
+            for claim in valid:
+                self._visible(db, claim, int(time.time()))
+        return len(valid)
+
     def record_card_vote(self, claim: tuple, vote: str) -> str:
-        assessment, model, algo, subject, source, generated = claim
+        assessment, model, algo, subject, source, *_, generated = claim
         now = int(time.time())
         with closing(self._connect()) as db, db:
+            if len(claim) == 7:
+                self._visible(db, claim, now)
             db.execute("""
                 INSERT INTO card_feedback_v2 VALUES (?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(assessment_id) DO UPDATE SET vote=excluded.vote, updated_at=excluded.updated_at

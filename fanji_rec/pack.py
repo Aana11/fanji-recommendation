@@ -785,6 +785,8 @@ class Core30ServingEngine:
         timestamps: Optional[List[float]] = None,
         now_ts: Optional[float] = None,
         include_explanations: bool = False,
+        discovery_batch: Optional[int] = None,
+        discovery_rng=None,
     ) -> Tuple[List[int], dict]:
         """Unified Core 3.0 inference supporting all 6 algorithms (pareto/hybrid/edlae/multvae/als/core23)."""
         algo = (algorithm or "pareto").lower().strip()
@@ -921,51 +923,63 @@ class Core30ServingEngine:
                 lam = float(pcfg["mmr_lambda"]) if mmr_lambda is None else mmr_lambda
 
                 pool = self.catalog.collapse_and_filter_scores(rank_scores, history, top_k=140, exclude_wish=True, allowed_item_mask=ex_mask)
-                if not pool:
-                    recs = []
-                else:
-                    new_slots = [p for p in pcfg.get("new_slots", [5, 11, 15]) if p < top_k]
-                    niche_slots = [p for p in pcfg.get("niche_slots", [13, 16, 18, 19]) if p < top_k and p not in new_slots]
-                    natural_top = [i for i, _ in pool[:top_k]]
-                    nat_new = [i for i in natural_top if new_mask[i]]
-                    nat_niche = [i for i in natural_top if niche_m[i] and not new_mask[i]]
-                    extra_new = [i for i, _ in pool if new_mask[i] and i not in natural_top][: min(len(new_slots), max(0, kn - len(nat_new)))]
-                    extra_niche = [
-                        i
-                        for i, _ in pool
-                        if niche_m[i] and (not new_mask[i]) and i not in natural_top and i not in extra_new
-                    ][: min(len(niche_slots), max(0, kni - len(nat_niche)))]
-                    reserved = set(extra_new) | set(extra_niche)
-                    for i in extra_new:
-                        slot_tags[i] = "new_discovery"
-                    for i in extra_niche:
-                        slot_tags[i] = "niche_discovery"
-
-                    main_pool = [(i, sc) for i, sc in pool if i not in reserved]
-                    main_need = top_k - len(extra_new) - len(extra_niche)
-                    if lam < 0.999 and len(main_pool) > 1 and main_need > 0:
-                        vals = np.array([sc for _, sc in main_pool], dtype=np.float64)
-                        vmin, vmax = float(vals.min()), float(vals.max())
-                        scaled = [(i, float((sc - vmin) / max(1e-8, vmax - vmin))) for i, sc in main_pool]
-                        top3 = [i for i, _ in main_pool[:3]]
-                        rest_scaled = [(i, s) for i, s in scaled if i not in set(top3)]
-                        rest_sel = self.core23.mmr_diversify(rest_scaled, prof, top_k=max(0, main_need - len(top3)), mmr_lambda=lam)
-                        main_chosen = top3 + [i for i, _ in rest_sel]
+                def select_pareto(pool):
+                    if not pool:
+                        recs = []
                     else:
-                        main_chosen = [i for i, _ in main_pool[:main_need]]
+                        new_slots = [p for p in pcfg.get("new_slots", [5, 11, 15]) if p < top_k]
+                        niche_slots = [p for p in pcfg.get("niche_slots", [13, 16, 18, 19]) if p < top_k and p not in new_slots]
+                        natural_top = [i for i, _ in pool[:top_k]]
+                        nat_new = [i for i in natural_top if new_mask[i]]
+                        nat_niche = [i for i in natural_top if niche_m[i] and not new_mask[i]]
+                        extra_new = [i for i, _ in pool if new_mask[i] and i not in natural_top][: min(len(new_slots), max(0, kn - len(nat_new)))]
+                        extra_niche = [
+                            i
+                            for i, _ in pool
+                            if niche_m[i] and (not new_mask[i]) and i not in natural_top and i not in extra_new
+                        ][: min(len(niche_slots), max(0, kni - len(nat_niche)))]
+                        reserved = set(extra_new) | set(extra_niche)
+                        for i in extra_new:
+                            slot_tags[i] = "new_discovery"
+                        for i in extra_niche:
+                            slot_tags[i] = "niche_discovery"
 
-                    res: List[Optional[int]] = [None] * top_k
-                    for pos, idx in zip(new_slots, extra_new):
-                        res[pos] = idx
-                    for pos, idx in zip(niche_slots, extra_niche):
-                        if res[pos] is None:
+                        main_pool = [(i, sc) for i, sc in pool if i not in reserved]
+                        main_need = top_k - len(extra_new) - len(extra_niche)
+                        if lam < 0.999 and len(main_pool) > 1 and main_need > 0:
+                            vals = np.array([sc for _, sc in main_pool], dtype=np.float64)
+                            vmin, vmax = float(vals.min()), float(vals.max())
+                            scaled = [(i, float((sc - vmin) / max(1e-8, vmax - vmin))) for i, sc in main_pool]
+                            top3 = [i for i, _ in main_pool[:3]]
+                            rest_scaled = [(i, s) for i, s in scaled if i not in set(top3)]
+                            rest_sel = self.core23.mmr_diversify(rest_scaled, prof, top_k=max(0, main_need - len(top3)), mmr_lambda=lam)
+                            main_chosen = top3 + [i for i, _ in rest_sel]
+                        else:
+                            main_chosen = [i for i, _ in main_pool[:main_need]]
+
+                        res: List[Optional[int]] = [None] * top_k
+                        for pos, idx in zip(new_slots, extra_new):
                             res[pos] = idx
-                    m_ptr = 0
-                    for pos in range(top_k):
-                        if res[pos] is None and m_ptr < len(main_chosen):
-                            res[pos] = main_chosen[m_ptr]
-                            m_ptr += 1
-                    recs = [int(x) for x in res if x is not None][:top_k]
+                        for pos, idx in zip(niche_slots, extra_niche):
+                            if res[pos] is None:
+                                res[pos] = idx
+                        m_ptr = 0
+                        for pos in range(top_k):
+                            if res[pos] is None and m_ptr < len(main_chosen):
+                                res[pos] = main_chosen[m_ptr]
+                                m_ptr += 1
+                        recs = [int(x) for x in res if x is not None][:top_k]
+                    return recs
+
+                recs = select_pareto(pool)
+
+        contexts = {}
+        if discovery_batch is not None:
+            from .exploration import mix
+            if algo != "pareto" or not eff_pareto or top_k != 20:
+                raise ValueError("Discovery requires Pareto 20")
+            recs, contexts = mix(self.catalog, history, ex_mask, recs, blended, c_a, slot_tags,
+                                 discovery_batch, now_ts or time.time(), select_pareto, discovery_rng)
 
         explanations = (
             self._explain_recommendations(
@@ -981,6 +995,7 @@ class Core30ServingEngine:
             "latency_ms": round(elapsed_ms, 2),
             "stage1_count": int(len(stage1_cands)) if stage1_cands is not None else int(valid.sum()),
             "stage1_cands": stage1_cands,
+            "contexts": contexts,
             "explanations": explanations,
         }
 

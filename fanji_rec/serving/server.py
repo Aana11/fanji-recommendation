@@ -1184,10 +1184,17 @@ def make_http_handler(runtime: EngineRuntime):
                         "stats": runtime.feedback.stats(),
                     })
                     return
+                if kind == "card_visible":
+                    tokens = body.get("feedbackTokens")
+                    if not isinstance(tokens, list) or not 1 <= len(tokens) <= 20:
+                        self._send_json(400, {"error": "INVALID_FEEDBACK_TOKENS"})
+                        return
+                    self._send_json(200, {"accepted": runtime.feedback.visible(tokens)})
+                    return
                 if kind == "card_vote":
                     vote = body.get("vote")
                     claim = runtime.feedback.verify(body.get("feedbackToken"))
-                    if claim is None or vote not in CARD_VOTES:
+                    if claim is None or len(claim) not in (6, 7) or vote not in CARD_VOTES:
                         self._send_json(400, {"error": "INVALID_FEEDBACK_FIELDS"})
                         return
                     self._send_json(200, {"vote": runtime.feedback.record_card_vote(claim, vote)})
@@ -1659,10 +1666,16 @@ def make_http_handler(runtime: EngineRuntime):
                     if algo not in SUPPORTED_ALGORITHMS:
                         self._send_json(400, {"error": "INVALID_ALGORITHM", "supported": list(SUPPORTED_ALGORITHMS)})
                         return
+                    batch = body.get("discoveryBatch")
+                    if batch is not None and (type(batch) is not int or not 0 <= batch <= 1023
+                                              or algo != "pareto" or top_k != 20):
+                        self._send_json(400, {"error": "INVALID_DISCOVERY_BATCH"})
+                        return
                     recs, info = eng.recommend_one(
                         history,
                         top_k=top_k,
                         algorithm=algo,
+                        discovery_batch=batch,
                         exists_mask=eligible,
                         c23_scores=c23_scores,
                         c23_profile=prof,
@@ -1680,13 +1693,15 @@ def make_http_handler(runtime: EngineRuntime):
                         )
                         for i in recs
                     ]
-                    for card in cards:
-                        card["feedbackToken"] = runtime.feedback.issue(model_version, algo, card["subjectId"], "client")
+                    for i, card in zip(recs, cards):
+                        card["feedbackToken"] = runtime.feedback.issue(
+                            model_version, algo, card["subjectId"], "client", info["contexts"].get(i))
                     runtime.bump_requests()
                     self._send_json(200, {
                         "modelVersion": model_version,
                         "catalogVectorVersion": eng.catalog.vector_version,
                         "algorithm": algo,
+                        **({"discoveryBatch": batch} if batch is not None else {}),
                         "cardSchemaVersion": 1,
                         "latencyMs": info["latency_ms"],
                         "userProfile": user_summary,
