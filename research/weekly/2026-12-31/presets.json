@@ -1,0 +1,170 @@
+[
+  {
+    "preset": "scifi_thriller",
+    "modeled": 10,
+    "card_count": 20,
+    "top3": [
+      "星际牛仔",
+      "钢之炼金术师 FULLMETAL ALCHEMIST",
+      "CLANNAD"
+    ],
+    "arms": [
+      {
+        "kind": "edge",
+        "title": "来自新世界",
+        "rating_total": 15686,
+        "score": 8.100000381469727,
+        "fusion": 0.4771,
+        "content": 0.3148
+      },
+      {
+        "kind": "outside",
+        "title": "ONE～辉之季节～",
+        "rating_total": 384,
+        "score": 5.300000190734863,
+        "fusion": -0.1093,
+        "content": -0.2
+      }
+    ]
+  },
+  {
+    "preset": "slice_of_life",
+    "modeled": 10,
+    "card_count": 20,
+    "top3": [
+      "普通轻音社",
+      "败犬女主太多了！",
+      "BanG Dream! It's MyGO!!!!!"
+    ],
+    "arms": [
+      {
+        "kind": "edge",
+        "title": "别当欧尼酱了！",
+        "rating_total": 19777,
+        "score": 7.599999904632568,
+        "fusion": 0.4681,
+        "content": 0.2129
+      },
+      {
+        "kind": "outside",
+        "title": "电影 光之美少女 All Stars DX 大家都是朋友☆奇迹的全员大集合！",
+        "rating_total": 266,
+        "score": 7.199999809265137,
+        "fusion": -0.106,
+        "content": -0.2
+      }
+    ]
+  },
+  {
+    "preset": "recent_seasonal",
+    "modeled": 7,
+    "card_count": 20,
+    "top3": [
+      "电影 孤独摇滚！星之足迹",
+      "迷宫饭",
+      "少女乐队的呐喊"
+    ],
+    "arms": [
+      {
+        "kind": "edge",
+        "title": "蓦然回首",
+        "rating_total": 13633,
+        "score": 7.800000190734863,
+        "fusion": 0.449,
+        "content": 0.0223
+      },
+      {
+        "kind": "outside",
+        "title": "除魔维纳斯",
+        "rating_total": 189,
+        "score": 5.400000095367432,
+        "fusion": -0.0731,
+        "content": -0.0661
+      }
+    ]
+  },
+  {
+    "preset": "arthouse_niche",
+    "modeled": 10,
+    "card_count": 20,
+    "top3": [
+      "千年女优",
+      "红辣椒",
+      "星际牛仔"
+    ],
+    "arms": [
+      {
+        "kind": "edge",
+        "title": "妄想代理人",
+        "rating_total": 5074,
+        "score": 8.0,
+        "fusion": 0.5117,
+        "content": 0.5721
+      },
+      {
+        "kind": "outside",
+        "title": "学园天堂",
+        "rating_total": 291,
+        "score": 6.099999904632568,
+        "fusion": -0.079,
+        "content": -0.1029
+      }
+    ]
+  },
+  {
+    "preset": "romance_drama",
+    "modeled": 10,
+    "card_count": 20,
+    "top3": [
+      "冰菓",
+      "轻音少女",
+      "我不可能和纸片人谈恋爱"
+    ],
+    "arms": [
+      {
+        "kind": "edge",
+        "title": "AIR",
+        "rating_total": 13967,
+        "score": 7.900000095367432,
+        "fusion": 0.4855,
+        "content": 0.556
+      },
+      {
+        "kind": "outside",
+        "title": "大头儿子和小头爸爸",
+        "rating_total": 856,
+        "score": 6.099999904632568,
+        "fusion": -0.1056,
+        "content": -0.2
+      }
+    ]
+  },
+  {
+    "preset": "shonen_adventure",
+    "modeled": 10,
+    "card_count": 20,
+    "top3": [
+      "猎人",
+      "死亡笔记",
+      "钢之炼金术师"
+    ],
+    "arms": [
+      {
+        "kind": "edge",
+        "title": "强风吹拂",
+        "rating_total": 11202,
+        "score": 8.399999618530273,
+        "fusion": 0.4472,
+        "content": 0.1176
+      },
+      {
+        "kind": "outside",
+        "title": "捉迷藏",
+        "rating_total": 351,
+        "score": 6.599999904632568,
+        "fusion": -0.1016,
+        "content": -0.2
+      }
+    ]
+  }
+]

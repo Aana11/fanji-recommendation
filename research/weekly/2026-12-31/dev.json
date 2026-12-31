@@ -1,0 +1,96 @@
+{
+  "base": "0aed6ac4ad0f8e714d20a8dfc79f0b7bf45dc9b8",
+  "model": "core30-v3.0.0-fresh202612",
+  "dataset": "fanji-fresh-202612-full",
+  "catalog": 1798596284974,
+  "catalog_sha": "0160d84554399d5e33a698c6d2ffd1b71e7ca317cee2d154759dfc3da8803452",
+  "embedding": "embeddinggemma-300m-q8_0:b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63:document-v1:2048:256:l2:llama-b11146",
+  "pack_verified": true,
+  "catalog_items": 31726,
+  "canonical_entries": 19996,
+  "seed": 20261231,
+  "synthetic_profiles": 8,
+  "scenario": "random_old_series",
+  "all": {
+    "requests": 32,
+    "before_leaks": 1,
+    "after_leaks": 0,
+    "affected_before": 1,
+    "affected_after": 0,
+    "before_cards": 640,
+    "after_cards": 640,
+    "overlap_avg": 18.90625,
+    "before_p95_ms": 56.706999999999994,
+    "after_p95_ms": 76.77949999999998
+  },
+  "by_page": {
+    "None": {
+      "requests": 8,
+      "before_leaks": 0,
+      "after_leaks": 0,
+      "affected_before": 0,
+      "affected_after": 0,
+      "before_cards": 160,
+      "after_cards": 160,
+      "overlap_avg": 20.0,
+      "before_p95_ms": 50.8455,
+      "after_p95_ms": 73.35249999999998
+    },
+    "0": {
+      "requests": 8,
+      "before_leaks": 0,
+      "after_leaks": 0,
+      "affected_before": 0,
+      "affected_after": 0,
+      "before_cards": 160,
+      "after_cards": 160,
+      "overlap_avg": 18.875,
+      "before_p95_ms": 56.998999999999995,
+      "after_p95_ms": 61.95199999999999
+    },
+    "1": {
+      "requests": 8,
+      "before_leaks": 0,
+      "after_leaks": 0,
+      "affected_before": 0,
+      "affected_after": 0,
+      "before_cards": 160,
+      "after_cards": 160,
+      "overlap_avg": 18.875,
+      "before_p95_ms": 49.080999999999996,
+      "after_p95_ms": 48.714
+    },
+    "4": {
+      "requests": 8,
+      "before_leaks": 1,
+      "after_leaks": 0,
+      "affected_before": 1,
+      "affected_after": 0,
+      "before_cards": 160,
+      "after_cards": 160,
+      "overlap_avg": 17.875,
+      "before_p95_ms": 54.483999999999995,
+      "after_p95_ms": 91.16399999999997
+    }
+  },
+  "below_cap_identical": 8,
+  "anchor_ids": [
+    218453,
+    7777,
+    475933,
+    413741,
+    425909,
+    326859,
+    1948,
+    330973
+  ],
+  "examples": [
+    {
+      "page": "4",
+      "entry": "红 Kurenai",
+      "entry_id": 494,
+      "older_collected": "红 Kurenai OVA",
+      "older_id": 6820
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+diff --git a/fanji_rec/serving/server.py b/fanji_rec/serving/server.py
+index 513d26a..c334ab1 100644
+--- a/fanji_rec/serving/server.py
++++ b/fanji_rec/serving/server.py
+@@ -674,6 +674,8 @@ MAX_PROFILE_COLLECTIONS = 600
+ def _build_history_from_collections(
+     collections: List[dict],
+     catalog: Catalog,
++    *,
++    eligible: Optional[np.ndarray] = None,
+ ) -> Tuple[List[Tuple[int, int, float]], List[float], dict]:
+     # Filter invalid/private/NSFW/unmapped rows and deduplicate by catalog idx before applying
+     # the 600-item modeling cap; callers still exclude every valid received entry outside the cap.
+@@ -709,6 +711,13 @@ def _build_history_from_collections(
+             rows.sort(key=lambda row: (-row[1], row[2]))
+         else:
+             rows.sort(key=lambda row: row[2])
++        if eligible is not None:
++            modeled = rows[:MAX_PROFILE_COLLECTIONS]
++            entered = {catalog.idx_to_series[idx] for idx, _, _, st, _ in modeled if st in (2, 3, 4, 5)}
++            omitted_entered = {catalog.idx_to_series[idx] for idx, _, _, st, _ in rows[MAX_PROFILE_COLLECTIONS:]
++                               if st in (2, 3, 4, 5)} - entered
++            for key in omitted_entered:
++                eligible[catalog.series_to_indices[key]] = False
+         rows = rows[:MAX_PROFILE_COLLECTIONS]
+     elif has_any_ts:
+         rows.sort(key=lambda row: (-row[1], row[2]))
+@@ -968,12 +977,12 @@ def make_http_handler(runtime: EngineRuntime):
+             else:
+                 return {"status": 400, "error": "MISSING_INPUT", "message": "请提供 Bangumi 用户名/数字 ID、示例画像或收藏列表"}, None
+ 
+-            history, timestamps, stats = _build_history_from_collections(collections, eng.catalog)
++            eligible = eng.catalog.non_nsfw_mask.copy()
++            history, timestamps, stats = _build_history_from_collections(collections, eng.catalog, eligible=eligible)
+             allow_empty = source_meta.get("source") == "direct_collections" and body.get("allowColdStart") is True
+             if not history and not allow_empty:
+                 return {"status": 422, "error": "EMPTY_COLLECTION", "message": "未匹配到可用的非 NSFW 公开动画收藏记录"}, None
+             # All supplied public records can exclude works, even outside the model history budget.
+-            eligible = eng.catalog.non_nsfw_mask.copy()
+             modeled = {idx for idx, _, _ in history}
+             for item in collections:
+                 if not isinstance(item, dict) or item.get("private") is True or item.get("isPrivate") is True:

@@ -1,0 +1,148 @@
+{
+  "base": "0aed6ac4ad0f8e714d20a8dfc79f0b7bf45dc9b8",
+  "model": "core30-v3.0.0-fresh202612",
+  "dataset": "fanji-fresh-202612-full",
+  "catalog": 1798596284974,
+  "catalog_sha": "0160d84554399d5e33a698c6d2ffd1b71e7ca317cee2d154759dfc3da8803452",
+  "embedding": "embeddinggemma-300m-q8_0:b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63:document-v1:2048:256:l2:llama-b11146",
+  "pack_verified": true,
+  "catalog_items": 31726,
+  "canonical_entries": 19996,
+  "seed": 20270101,
+  "synthetic_profiles": 32,
+  "scenario": "random_old_series",
+  "all": {
+    "requests": 128,
+    "before_leaks": 28,
+    "after_leaks": 0,
+    "affected_before": 26,
+    "affected_after": 0,
+    "before_cards": 2560,
+    "after_cards": 2560,
+    "overlap_avg": 18.4296875,
+    "before_p95_ms": 46.657,
+    "after_p95_ms": 49.25899999999999
+  },
+  "by_page": {
+    "None": {
+      "requests": 32,
+      "before_leaks": 6,
+      "after_leaks": 0,
+      "affected_before": 6,
+      "affected_after": 0,
+      "before_cards": 640,
+      "after_cards": 640,
+      "overlap_avg": 19.71875,
+      "before_p95_ms": 46.580999999999996,
+      "after_p95_ms": 53.6795
+    },
+    "0": {
+      "requests": 32,
+      "before_leaks": 5,
+      "after_leaks": 0,
+      "affected_before": 5,
+      "affected_after": 0,
+      "before_cards": 640,
+      "after_cards": 640,
+      "overlap_avg": 18.71875,
+      "before_p95_ms": 46.073,
+      "after_p95_ms": 45.584500000000006
+    },
+    "1": {
+      "requests": 32,
+      "before_leaks": 4,
+      "after_leaks": 0,
+      "affected_before": 4,
+      "affected_after": 0,
+      "before_cards": 640,
+      "after_cards": 640,
+      "overlap_avg": 18.25,
+      "before_p95_ms": 45.3715,
+      "after_p95_ms": 49.697500000000005
+    },
+    "4": {
+      "requests": 32,
+      "before_leaks": 13,
+      "after_leaks": 0,
+      "affected_before": 11,
+      "affected_after": 0,
+      "before_cards": 640,
+      "after_cards": 640,
+      "overlap_avg": 17.03125,
+      "before_p95_ms": 46.5635,
+      "after_p95_ms": 45.7455
+    }
+  },
+  "below_cap_identical": 32,
+  "anchor_ids": [
+    119394,
+    436745,
+    485,
+    110600,
+    18079,
+    328447,
+    215920,
+    231414,
+    46829,
+    37785,
+    7842,
+    69494,
+    165972,
+    9853,
+    409468,
+    186620,
+    163046,
+    615835,
+    185562,
+    195816,
+    4214,
+    400551,
+    509297,
+    543360,
+    343656,
+    280516,
+    277627,
+    545917,
+    480441,
+    359177,
+    2453,
+    325767
+  ],
+  "examples": [
+    {
+      "page": "1",
+      "entry": "扑杀天使朵库萝",
+      "entry_id": 3059,
+      "older_collected": "扑杀天使朵库萝2",
+      "older_id": 3060
+    },
+    {
+      "page": "4",
+      "entry": "魔法少女什么的已经够了啦。",
+      "entry_id": 148241,
+      "older_collected": "魔法少女什么的已经够了啦。第二季",
+      "older_id": 189415
+    },
+    {
+      "page": "1",
+      "entry": "ReLIFE",
+      "entry_id": 126173,
+      "older_collected": "ReLIFE 完结篇",
+      "older_id": 213816
+    },
+    {
+      "page": "1",
+      "entry": "判处勇者刑 惩罚勇者9004队刑务纪录",
+      "entry_id": 445905,
+      "older_collected": "判处勇者刑 惩罚勇者9004队刑务纪录 第二季",
+      "older_id": 638190
+    },
+    {
+      "page": "4",
+      "entry": "终结的炽天使",
+      "entry_id": 112151,
+      "older_collected": "终结的炽天使 名古屋决战篇",
+      "older_id": 120705
+    }
+  ]
+}

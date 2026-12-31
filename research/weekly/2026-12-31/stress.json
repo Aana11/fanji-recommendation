@@ -1,0 +1,132 @@
+{
+  "base": "0aed6ac4ad0f8e714d20a8dfc79f0b7bf45dc9b8",
+  "model": "core30-v3.0.0-fresh202612",
+  "dataset": "fanji-fresh-202612-full",
+  "catalog": 1798596284974,
+  "catalog_sha": "0160d84554399d5e33a698c6d2ffd1b71e7ca317cee2d154759dfc3da8803452",
+  "embedding": "embeddinggemma-300m-q8_0:b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63:document-v1:2048:256:l2:llama-b11146",
+  "pack_verified": true,
+  "catalog_items": 31726,
+  "canonical_entries": 19996,
+  "seed": 20270102,
+  "synthetic_profiles": 16,
+  "scenario": "targeted_stress",
+  "all": {
+    "requests": 64,
+    "before_leaks": 169,
+    "after_leaks": 0,
+    "affected_before": 58,
+    "affected_after": 0,
+    "before_cards": 1280,
+    "after_cards": 1280,
+    "overlap_avg": 14.0625,
+    "before_p95_ms": 74.80249999999998,
+    "after_p95_ms": 65.49249999999999
+  },
+  "by_page": {
+    "None": {
+      "requests": 16,
+      "before_leaks": 40,
+      "after_leaks": 0,
+      "affected_before": 14,
+      "affected_after": 0,
+      "before_cards": 320,
+      "after_cards": 320,
+      "overlap_avg": 17.4375,
+      "before_p95_ms": 79.8625,
+      "after_p95_ms": 63.7025
+    },
+    "0": {
+      "requests": 16,
+      "before_leaks": 39,
+      "after_leaks": 0,
+      "affected_before": 14,
+      "affected_after": 0,
+      "before_cards": 320,
+      "after_cards": 320,
+      "overlap_avg": 16.25,
+      "before_p95_ms": 70.74499999999999,
+      "after_p95_ms": 65.7525
+    },
+    "1": {
+      "requests": 16,
+      "before_leaks": 51,
+      "after_leaks": 0,
+      "affected_before": 15,
+      "affected_after": 0,
+      "before_cards": 320,
+      "after_cards": 320,
+      "overlap_avg": 12.8125,
+      "before_p95_ms": 72.525,
+      "after_p95_ms": 64.8225
+    },
+    "4": {
+      "requests": 16,
+      "before_leaks": 39,
+      "after_leaks": 0,
+      "affected_before": 15,
+      "affected_after": 0,
+      "before_cards": 320,
+      "after_cards": 320,
+      "overlap_avg": 9.75,
+      "before_p95_ms": 63.942499999999995,
+      "after_p95_ms": 67.2175
+    }
+  },
+  "below_cap_identical": 16,
+  "anchor_ids": [
+    296941,
+    3130,
+    558064,
+    2661,
+    100444,
+    501614,
+    1851,
+    531159,
+    216570,
+    902,
+    302418,
+    1030,
+    424663,
+    33255,
+    108757,
+    114685
+  ],
+  "examples": [
+    {
+      "page": "None",
+      "entry": "咔嗒咔嗒",
+      "entry_id": 498947,
+      "older_collected": "咔嗒咔嗒 第二季",
+      "older_id": 614606
+    },
+    {
+      "page": "0",
+      "entry": "咔嗒咔嗒",
+      "entry_id": 498947,
+      "older_collected": "咔嗒咔嗒 第二季",
+      "older_id": 614606
+    },
+    {
+      "page": "1",
+      "entry": "战队大失格",
+      "entry_id": 407234,
+      "older_collected": "战队大失格 第二季",
+      "older_id": 501919
+    },
+    {
+      "page": "4",
+      "entry": "怪物公寓",
+      "entry_id": 195187,
+      "older_collected": "怪物公寓之崭新生活",
+      "older_id": 311844
+    },
+    {
+      "page": "None",
+      "entry": "恋爱游戏世界对路人角色很不友好",
+      "entry_id": 359980,
+      "older_collected": "恋爱游戏世界对路人角色很不友好 第二季",
+      "older_id": 412144
+    }
+  ]
+}
